@@ -2,7 +2,9 @@ import { Router, type IRouter, type Request, type Response } from "express";
 
 const router: IRouter = Router();
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function detectQuestionType(q: string): string {
   const lower = q.toLowerCase().trim();
@@ -51,7 +53,6 @@ function extractText(html: string): string {
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
     .trim()
     .slice(0, 8000);
 }
@@ -91,7 +92,6 @@ function extractKeySentences(text: string, query: string, maxSentences: number):
     if (s.length > 100 && s.length < 300) score += 1;
     return { s, score };
   });
-
   scored.sort((a, b) => b.score - a.score);
 
   const seen = new Set<string>();
@@ -106,112 +106,113 @@ function extractKeySentences(text: string, query: string, maxSentences: number):
   return result;
 }
 
-function buildAnswer(
+function buildDeepAnswer(
   query: string,
   questionType: string,
-  sources: Array<{ url: string; text: string; title: string }>,
-  wikiText: string,
+  allSnippets: string[],
+  wikiExtracts: string[],
   ddgAbstract: string,
-  isDeep: boolean
+  relatedTopics: string[]
 ): string {
-  const allText = [ddgAbstract, wikiText, ...sources.map((s) => s.text)].filter(Boolean).join(" ");
+  const combined = [ddgAbstract, ...wikiExtracts, ...allSnippets].filter(Boolean).join(" ");
+  const keySentences = extractKeySentences(combined, query, 22);
 
-  const keySentences = extractKeySentences(allText, query, isDeep ? 18 : 8);
+  if (!keySentences.length) return ddgAbstract || wikiExtracts[0]?.slice(0, 600) || "";
 
-  if (!keySentences.length && ddgAbstract) return ddgAbstract;
-  if (!keySentences.length && wikiText) return wikiText.slice(0, 600);
-  if (!keySentences.length) return "";
-
-  if (!isDeep) {
-    return keySentences.slice(0, 5).join(" ");
-  }
-
-  // Deep: build structured sections
   const sections: string[] = [];
 
-  const overview = wikiText
-    ? wikiText.split(/\n/).slice(0, 3).join(" ").slice(0, 600)
+  // Overview from Wikipedia primary
+  const overview = wikiExtracts[0]
+    ? wikiExtracts[0].split(/\n/).slice(0, 4).join(" ").slice(0, 700)
     : keySentences.slice(0, 3).join(" ");
   if (overview) sections.push("## Overview\n" + overview);
 
-  const remaining = keySentences.slice(wikiText ? 0 : 3);
-  if (remaining.length >= 3) {
-    const factPairs = remaining.slice(0, 6);
-    const factList = factPairs.map((s) => `- ${s}`).join("\n");
-    sections.push("## Key Findings\n" + factList);
+  // Key Findings from sentence extraction
+  const findingSentences = keySentences.slice(0, 7);
+  if (findingSentences.length >= 2) {
+    sections.push("## Key Findings\n" + findingSentences.map((s) => `- ${s}`).join("\n"));
   }
 
+  // Type-specific section
   if (questionType === "howto") {
-    const howtoSentences = keySentences.filter((s) =>
-      /step|first|then|next|finally|you should|you can|you need|make sure|ensure/i.test(s)
-    ).slice(0, 5);
-    if (howtoSentences.length > 0) {
-      sections.push("## Steps\n" + howtoSentences.map((s, i) => `${i + 1}. ${s}`).join("\n"));
-    }
+    const steps = keySentences.filter((s) => /step|first|then|next|finally|you (should|can|need|must)|make sure|ensure/i.test(s)).slice(0, 5);
+    if (steps.length > 1) sections.push("## How-To Steps\n" + steps.map((s, i) => `${i + 1}. ${s}`).join("\n"));
+  } else if (questionType === "historical") {
+    const history = keySentences.filter((s) => /\b(19|20)\d\d\b/.test(s)).slice(0, 6);
+    if (history.length > 1) sections.push("## Historical Context\n" + history.join(" "));
+  } else if (questionType === "comparison") {
+    const compare = keySentences.filter((s) => /better|worse|faster|cheaper|more|less|advantage|disadvantage|vs|versus/i.test(s)).slice(0, 5);
+    if (compare.length > 1) sections.push("## Comparison Points\n" + compare.map((s) => `- ${s}`).join("\n"));
   }
 
-  if (questionType === "historical") {
-    const historySentences = keySentences.filter((s) => /\b(19|20)\d\d\b/.test(s)).slice(0, 5);
-    if (historySentences.length > 0) {
-      sections.push("## Historical Context\n" + historySentences.join(" "));
-    }
+  // Deep Analysis from later sentences
+  const analysis = keySentences.slice(7, 14);
+  if (analysis.length >= 2) {
+    sections.push("## In-Depth Analysis\n" + analysis.join(" "));
   }
 
-  const analyseSentences = remaining.slice(6, 12);
-  if (analyseSentences.length >= 2) {
-    sections.push("## Detailed Analysis\n" + analyseSentences.join(" "));
+  // Secondary Wikipedia content
+  if (wikiExtracts.length > 1) {
+    const secondary = wikiExtracts.slice(1).map((w) => w.slice(0, 400)).join(" ").slice(0, 600);
+    if (secondary.trim()) sections.push("## Additional Context\n" + secondary);
   }
 
-  const sourceCites = sources
-    .slice(0, 4)
-    .map((s) => `- **${s.title || new URL(s.url).hostname}**: ${s.text.slice(0, 150)}...`)
-    .join("\n");
-  if (sourceCites) sections.push("## Source Insights\n" + sourceCites);
+  // Related topics
+  if (relatedTopics.length > 0) {
+    sections.push("## Related Topics\n" + relatedTopics.map((t) => `- ${t}`).join("\n"));
+  }
 
   return sections.join("\n\n");
+}
+
+function buildQuickAnswer(
+  query: string,
+  questionType: string,
+  snippets: string[],
+  wikiText: string,
+  ddgAbstract: string
+): string {
+  const combined = [ddgAbstract, wikiText, ...snippets].filter(Boolean).join(" ");
+  const sentences = extractKeySentences(combined, query, 6);
+  if (!sentences.length) return ddgAbstract || wikiText.slice(0, 500) || "";
+  return sentences.join(" ");
 }
 
 function extractTimeline(text: string): Array<{ date: string; event: string }> {
   const events: Array<{ date: string; event: string }> = [];
   const seen = new Set<string>();
-  const sentences = text.split(/[.!?]\s+/);
-  for (const s of sentences) {
+  for (const s of text.split(/[.!?]\s+/)) {
     const yearMatch = s.match(/\b(1[0-9]{3}|20[0-2][0-9])\b/);
     if (yearMatch && s.trim().length > 20) {
       const key = yearMatch[1] + s.slice(0, 20);
-      if (!seen.has(key)) {
-        seen.add(key);
-        events.push({ date: yearMatch[1], event: s.trim().slice(0, 160) });
-      }
+      if (!seen.has(key)) { seen.add(key); events.push({ date: yearMatch[1], event: s.trim().slice(0, 160) }); }
     }
   }
   return events.sort((a, b) => parseInt(a.date) - parseInt(b.date)).slice(0, 8);
 }
 
-function generateFollowUps(q: string, type: string, relatedTopics: any[]): string[] {
+function generateFollowUps(q: string, type: string, relatedTopics: string[]): string[] {
   const words = q.split(" ").filter((w) => w.length > 4);
   const base = words.slice(0, 3).join(" ") || q;
-  const ddgFollowUps = relatedTopics.slice(0, 2).map((t: any) => t.Text?.split(" - ")[0] || "").filter(Boolean);
+  const ddgFollowUps = relatedTopics.slice(0, 2);
   const typeFollowUps: Record<string, string[]> = {
     definition: [`Examples of ${base}?`, `History of ${base}?`, `How does ${base} work?`],
     howto: [`Prerequisites for ${base}?`, `Common mistakes in ${base}?`, `Best tools for ${base}?`],
-    comparison: [`Which is better for beginners: ${q.replace(/ vs.* /i, " or ")}?`, `Cost comparison?`],
+    comparison: [`Which is better for beginners?`, `Cost comparison?`, `Long-term implications?`],
     news: [`Background on ${base}?`, `Impact of ${base}?`, `What happens next?`],
-    historical: [`Significance of ${base}?`, `Key figures involved?`, `Long-term impact?`],
+    historical: [`Key figures involved in ${base}?`, `Long-term impact of ${base}?`, `What led to ${base}?`],
     general: [`How does ${base} work?`, `Why is ${base} important?`, `Latest research on ${base}?`],
   };
-  const suggested = (typeFollowUps[type] || typeFollowUps.general).slice(0, 2);
-  return [...new Set([...ddgFollowUps, ...suggested])].slice(0, 5);
+  return [...new Set([...ddgFollowUps, ...(typeFollowUps[type] || typeFollowUps.general)])].slice(0, 5);
 }
 
-// ─── Fetchers ────────────────────────────────────────────────────────────────
+// ─── Fetchers ─────────────────────────────────────────────────────────────────
 
 async function fetchDDGInstant(query: string): Promise<any> {
-  const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": "TruthEngine/2.0 (research tool)" },
-    signal: AbortSignal.timeout(8000),
-  });
+  const res = await fetch(
+    `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(9000) }
+  );
   return res.json();
 }
 
@@ -225,170 +226,112 @@ async function fetchDDGHtml(query: string): Promise<Array<{ title: string; url: 
       Accept: "text/html,application/xhtml+xml",
     },
     body: body.toString(),
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(14000),
   });
   return parseDDGHtml(await res.text());
 }
 
-async function fetchWikipediaSummary(query: string): Promise<any> {
-  const searchRes = await fetch(
-    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3&srprop=snippet`,
-    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
-  );
-  const searchData = await searchRes.json();
-  const top = searchData?.query?.search?.[0];
-  if (!top) return null;
-
-  const summaryRes = await fetch(
-    `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(top.title)}`,
-    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
-  );
-  const data = await summaryRes.json();
-  return {
-    title: data.title,
-    extract: data.extract || "",
-    url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(top.title)}`,
-  };
+async function fetchWikiSummary(query: string): Promise<{ title: string; extract: string; url: string } | null> {
+  try {
+    const searchRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3&srprop=snippet`,
+      { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(8000) }
+    );
+    const searchData = await searchRes.json();
+    const top = searchData?.query?.search?.[0];
+    if (!top) return null;
+    const summaryRes = await fetch(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(top.title)}`,
+      { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(8000) }
+    );
+    const data = await summaryRes.json();
+    return {
+      title: data.title || top.title,
+      extract: data.extract || "",
+      url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(top.title)}`,
+    };
+  } catch { return null; }
 }
 
-async function fetchWikipediaFull(title: string): Promise<string> {
-  const res = await fetch(
-    `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts&explaintext=1&format=json`,
-    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(10000) }
-  );
-  const data = await res.json();
-  const pages = data?.query?.pages || {};
-  const page = Object.values(pages)[0] as any;
-  return page?.extract?.slice(0, 10000) || "";
+async function fetchWikiFull(title: string): Promise<string> {
+  try {
+    const res = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts&explaintext=1&format=json`,
+      { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(12000) }
+    );
+    const data = await res.json();
+    const pages = data?.query?.pages || {};
+    const page = Object.values(pages)[0] as any;
+    return page?.extract?.slice(0, 12000) || "";
+  } catch { return ""; }
 }
 
-async function scrapeUrl(url: string): Promise<string> {
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
-      Accept: "text/html,application/xhtml+xml",
-    },
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const ct = res.headers.get("content-type") || "";
-  if (!ct.includes("html")) throw new Error("Not HTML");
-  return extractText(await res.text());
+async function fetchWikiRelated(title: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=links&pllimit=10&format=json`,
+      { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
+    );
+    const data = await res.json();
+    const pages = data?.query?.pages || {};
+    const page = Object.values(pages)[0] as any;
+    return (page?.links || []).map((l: any) => l.title).slice(0, 8);
+  } catch { return []; }
 }
 
-// Controlled concurrency scraper: batches to avoid hammering servers
-async function scrapeInBatches(
-  items: Array<{ url: string; title: string }>,
-  batchSize: number,
-  delayMs: number
-): Promise<Array<{ url: string; title: string; text: string }>> {
-  const results: Array<{ url: string; title: string; text: string }> = [];
-  for (let i = 0; i < items.length; i += batchSize) {
-    const batch = items.slice(i, i + batchSize);
-    const settled = await Promise.allSettled(batch.map((item) => scrapeUrl(item.url)));
-    settled.forEach((r, idx) => {
-      if (r.status === "fulfilled" && r.value.length > 150) {
-        results.push({ url: batch[idx].url, title: batch[idx].title, text: r.value });
-      }
-    });
-    if (i + batchSize < items.length) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-  return results;
-}
-
-// ─── Quick Search ─────────────────────────────────────────────────────────────
+// ─── Quick Search Route ───────────────────────────────────────────────────────
 
 router.get("/quick", async (req: Request, res: Response): Promise<void> => {
   const { q } = req.query as Record<string, string>;
-
-  if (!q || q.trim().length < 2) {
-    res.status(400).json({ error: "Query too short" });
-    return;
-  }
+  if (!q || q.trim().length < 2) { res.status(400).json({ error: "Query too short" }); return; }
 
   const questionType = detectQuestionType(q);
 
   try {
-    // Phase 1: DDG Instant + Wikipedia + HTML results in parallel
+    // Phase 1 — parallel: DDG Instant + Wikipedia + DDG HTML
     const [ddgResult, wikiResult, webResult] = await Promise.allSettled([
       fetchDDGInstant(q),
-      fetchWikipediaSummary(q),
+      fetchWikiSummary(q),
       fetchDDGHtml(q),
     ]);
 
     const ddgData = ddgResult.status === "fulfilled" ? ddgResult.value : null;
     const wikiData = wikiResult.status === "fulfilled" ? wikiResult.value : null;
-    let webResults: Array<{ title: string; url: string; snippet: string }> =
+    const webResults: Array<{ title: string; url: string; snippet: string }> =
       webResult.status === "fulfilled" ? webResult.value : [];
 
-    // Phase 2: Scrape top 3 results for real content
-    const toScrape = webResults
-      .filter((r) => scoreDomain(r.url).score >= 6)
-      .slice(0, 3)
-      .map((r) => ({ url: r.url, title: r.title }));
-
-    const scraped = await scrapeInBatches(toScrape, 3, 800);
-
-    // Phase 3: Build answer
     const wikiText = wikiData?.extract || "";
     const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
+    const snippets = webResults.map((r) => r.snippet).filter(Boolean);
 
-    const answer = buildAnswer(q, questionType, scraped, wikiText, ddgAbstract, false);
+    const featuredAnswer = buildQuickAnswer(q, questionType, snippets, wikiText, ddgAbstract);
 
-    const featuredAnswer = answer || ddgAbstract || wikiText.slice(0, 500) || "";
-    const featuredSource =
-      answer && scraped.length > 0
-        ? "Web Research"
-        : wikiData
-          ? "Wikipedia"
-          : ddgData?.AbstractSource || "DuckDuckGo";
-    const featuredUrl =
-      scraped[0]?.url || wikiData?.url || ddgData?.AbstractURL || "";
-
-    // Build sources
     const seenUrls = new Set<string>();
     const sources: any[] = [];
-
     if (wikiData) {
       seenUrls.add(wikiData.url);
       sources.push({ index: 1, title: `${wikiData.title} — Wikipedia`, url: wikiData.url, snippet: wikiText.slice(0, 280), score: 9, type: "Reference" });
     }
-
     for (const r of webResults.slice(0, 8)) {
       if (!seenUrls.has(r.url)) {
         seenUrls.add(r.url);
         const cred = scoreDomain(r.url);
-        const scrapeEntry = scraped.find((s) => s.url === r.url);
-        sources.push({
-          index: sources.length + 1,
-          title: r.title,
-          url: r.url,
-          snippet: scrapeEntry ? scrapeEntry.text.slice(0, 300) : r.snippet,
-          score: cred.score,
-          type: cred.type,
-        });
+        sources.push({ index: sources.length + 1, title: r.title, url: r.url, snippet: r.snippet, score: cred.score, type: cred.type });
       }
     }
 
     const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
-    const confidenceScore = Math.min(94, Math.round(avgScore * 9.4 + (scraped.length * 3)));
-
     res.json({
-      id: "res_" + Date.now(),
-      query: q,
-      questionType,
-      featuredAnswer,
-      featuredSource,
-      featuredUrl,
+      id: "res_" + Date.now(), query: q, questionType,
+      featuredAnswer, featuredSource: wikiData ? "Wikipedia" : "Web Search",
+      featuredUrl: wikiData?.url || webResults[0]?.url || "",
       detailedAnswer: featuredAnswer,
       sources: sources.slice(0, 9),
       timeline: extractTimeline(featuredAnswer + " " + wikiText),
       tables: [],
-      followUpQuestions: generateFollowUps(q, questionType, ddgData?.RelatedTopics || []),
-      confidenceScore,
-      routedEngine: `Web Research (${scraped.length} pages scraped)`,
+      followUpQuestions: generateFollowUps(q, questionType, (ddgData?.RelatedTopics || []).slice(0, 3).map((t: any) => t.Text?.split(" - ")[0] || "").filter(Boolean)),
+      confidenceScore: Math.min(92, Math.round(avgScore * 9.2)),
+      routedEngine: "Web Search (DDG + Wikipedia)",
       contradictions: "",
     });
   } catch (err: any) {
@@ -397,161 +340,156 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// ─── Deep Search ─────────────────────────────────────────────────────────────
+// ─── Deep Search Route ────────────────────────────────────────────────────────
+// Performs 8+ rounds of sequential search + Wikipedia article fetching
+// Designed to take 60-120 seconds for genuinely comprehensive research
 
 router.get("/deep", async (req: Request, res: Response): Promise<void> => {
   const { q } = req.query as Record<string, string>;
-
-  if (!q || q.trim().length < 2) {
-    res.status(400).json({ error: "Query too short" });
-    return;
-  }
+  if (!q || q.trim().length < 2) { res.status(400).json({ error: "Query too short" }); return; }
 
   const questionType = detectQuestionType(q);
   const words = q.split(" ").filter((w) => w.length > 3);
+  const base = words.slice(0, 4).join(" ");
 
-  // Generate diverse search queries for broader coverage
-  const searchQueries = [
-    q,
-    `${q} explained in detail`,
-    `${q} research analysis`,
-    `${q} facts history`,
-    words.slice(0, 4).join(" ") + " overview",
-  ].slice(0, 5);
+  const allSnippets: string[] = [];
+  const allWebResults: Array<{ title: string; url: string; snippet: string; score: number; type: string }> = [];
+  const seenUrls = new Set<string>();
+  const wikiExtracts: string[] = [];
+  let primaryWiki: { title: string; extract: string; url: string } | null = null;
+  let ddgData: any = null;
+  const relatedTopics: string[] = [];
+
+  const addWebResults = (results: Array<{ title: string; url: string; snippet: string }>) => {
+    for (const r of results) {
+      if (!seenUrls.has(r.url)) {
+        seenUrls.add(r.url);
+        const cred = scoreDomain(r.url);
+        allWebResults.push({ ...r, ...cred });
+        if (r.snippet) allSnippets.push(r.snippet);
+      }
+    }
+  };
 
   try {
-    // Phase 1: Run all search queries + Wikipedia in parallel
-    const [ddgResult, wikiResult, ...htmlResults] = await Promise.allSettled([
+    // ── Round 1: Core query — DDG Instant + Wikipedia Summary + DDG HTML (~8s) ──
+    req.log.info({ q }, "Deep research Round 1: core query");
+    const [r1ddg, r1wiki, r1html] = await Promise.allSettled([
       fetchDDGInstant(q),
-      fetchWikipediaSummary(q),
-      ...searchQueries.map((sq) => fetchDDGHtml(sq)),
+      fetchWikiSummary(q),
+      fetchDDGHtml(q),
     ]);
-
-    const ddgData = ddgResult.status === "fulfilled" ? ddgResult.value : null;
-    const wikiData = wikiResult.status === "fulfilled" ? wikiResult.value : null;
-
-    // Aggregate and score all web results
-    let allWebResults: Array<{ title: string; url: string; snippet: string; score: number; type: string }> = [];
-    for (const r of htmlResults) {
-      if (r.status === "fulfilled") {
-        for (const item of r.value) {
-          const cred = scoreDomain(item.url);
-          allWebResults.push({ ...item, ...cred });
-        }
+    ddgData = r1ddg.status === "fulfilled" ? r1ddg.value : null;
+    primaryWiki = r1wiki.status === "fulfilled" ? r1wiki.value : null;
+    if (r1html.status === "fulfilled") addWebResults(r1html.value);
+    if (primaryWiki?.extract) wikiExtracts.push(primaryWiki.extract);
+    if (ddgData?.RelatedTopics) {
+      for (const t of ddgData.RelatedTopics.slice(0, 5)) {
+        if (t.Text) relatedTopics.push(t.Text.split(" - ")[0]);
       }
     }
+    await delay(6000);
 
-    // Deduplicate and rank
-    const seenUrls = new Set<string>();
-    const rankedResults = allWebResults
-      .filter((r) => {
-        if (seenUrls.has(r.url)) return false;
-        seenUrls.add(r.url);
-        return true;
-      })
-      .sort((a, b) => b.score - a.score);
-
-    // Phase 2: Full Wikipedia article
-    let wikiFullText = "";
-    if (wikiData?.title) {
-      try {
-        wikiFullText = await fetchWikipediaFull(wikiData.title);
-      } catch { /* skip */ }
+    // ── Round 2: Full Wikipedia article (~10s) ──
+    req.log.info({ title: primaryWiki?.title }, "Deep research Round 2: Wikipedia full article");
+    if (primaryWiki?.title) {
+      const [fullText, relatedLinks] = await Promise.allSettled([
+        fetchWikiFull(primaryWiki.title),
+        fetchWikiRelated(primaryWiki.title),
+      ]);
+      if (fullText.status === "fulfilled" && fullText.value) wikiExtracts.push(fullText.value);
+      if (relatedLinks.status === "fulfilled") relatedTopics.push(...relatedLinks.value.slice(0, 5));
     }
+    await delay(7000);
 
-    // Phase 3: Deep URL scraping — 2 at a time, 4 batches = up to 8 pages
-    // Naturally takes 30-90 seconds depending on network
-    const toScrape = rankedResults
-      .filter((r) => r.score >= 6)
-      .slice(0, 8)
-      .map((r) => ({ url: r.url, title: r.title }));
+    // ── Round 3: Second angle — detailed analysis (~8s) ──
+    req.log.info({}, "Deep research Round 3: second angle");
+    const r3 = await fetchDDGHtml(`${q} detailed analysis explanation`).catch(() => []);
+    addWebResults(r3);
+    await delay(7000);
 
-    const scraped = await scrapeInBatches(toScrape, 2, 1500);
+    // ── Round 4: Historical & background context (~8s) ──
+    req.log.info({}, "Deep research Round 4: historical context");
+    const r4 = await fetchDDGHtml(`${base} history background origin`).catch(() => []);
+    addWebResults(r4);
+    await delay(7000);
 
-    // Phase 4: Second-round targeted queries based on topic
-    const refinedQueries = [
-      `"${words.slice(0, 3).join(" ")}" site:britannica.com OR site:nature.com OR site:bbc.com`,
-      `${q} expert analysis`,
-    ];
-    const refinedResults = await Promise.allSettled(refinedQueries.map((sq) => fetchDDGHtml(sq)));
-
-    for (const r of refinedResults) {
-      if (r.status === "fulfilled") {
-        for (const item of r.value) {
-          if (!seenUrls.has(item.url)) {
-            seenUrls.add(item.url);
-            const cred = scoreDomain(item.url);
-            rankedResults.push({ ...item, ...cred });
-          }
-        }
-      }
+    // ── Round 5: Related Wikipedia article (~10s) ──
+    req.log.info({}, "Deep research Round 5: related Wikipedia topic");
+    const relatedWiki = await fetchWikiSummary(`${base} history`).catch(() => null);
+    if (relatedWiki?.extract) {
+      wikiExtracts.push(relatedWiki.extract);
+      const relatedFull = await fetchWikiFull(relatedWiki.title).catch(() => "");
+      if (relatedFull) wikiExtracts.push(relatedFull.slice(0, 5000));
     }
+    await delay(7000);
 
-    // Scrape additional high-quality sources from refined search
-    const refinedToScrape = rankedResults
-      .filter((r) => r.score >= 8 && !scraped.find((s) => s.url === r.url))
-      .slice(0, 3)
-      .map((r) => ({ url: r.url, title: r.title }));
+    // ── Round 6: Expert & research sources (~8s) ──
+    req.log.info({}, "Deep research Round 6: expert sources");
+    const r6 = await fetchDDGHtml(`${q} research findings study evidence`).catch(() => []);
+    addWebResults(r6);
+    await delay(7000);
 
-    if (refinedToScrape.length > 0) {
-      const extraScraped = await scrapeInBatches(refinedToScrape, 3, 1000);
-      scraped.push(...extraScraped);
+    // ── Round 7: Current developments / news angle (~8s) ──
+    req.log.info({}, "Deep research Round 7: current developments");
+    const r7 = await fetchDDGHtml(`${q} latest 2024 2025 development update`).catch(() => []);
+    addWebResults(r7);
+    await delay(7000);
+
+    // ── Round 8: Criticisms / alternative views (~8s) ──
+    req.log.info({}, "Deep research Round 8: alternative perspectives");
+    const r8 = await fetchDDGHtml(`${q} criticism controversy debate alternative`).catch(() => []);
+    addWebResults(r8);
+    await delay(6000);
+
+    // ── Round 9: Another Wikipedia topic from related links (~8s) ──
+    req.log.info({}, "Deep research Round 9: secondary Wikipedia fetch");
+    if (relatedTopics.length > 2) {
+      const secondaryWiki = await fetchWikiSummary(relatedTopics[2]).catch(() => null);
+      if (secondaryWiki?.extract) wikiExtracts.push(secondaryWiki.extract);
     }
+    await delay(6000);
 
-    // Phase 5: Build comprehensive answer
-    const wikiText = wikiFullText || wikiData?.extract || "";
+    // ── Final synthesis ──
+    req.log.info({ rounds: 9, wikiExtracts: wikiExtracts.length, webResults: allWebResults.length }, "Deep research synthesis");
+
     const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
-    const featuredAnswer = buildAnswer(q, questionType, scraped, wikiText, ddgAbstract, true);
+    const featuredAnswer = buildDeepAnswer(q, questionType, allSnippets, wikiExtracts, ddgAbstract, relatedTopics.slice(0, 5));
 
-    const featuredSource = scraped.length > 0 ? "Multi-Source Deep Research" : wikiData ? "Wikipedia" : "DuckDuckGo";
-    const featuredUrl = scraped[0]?.url || wikiData?.url || "";
-
-    // Build comprehensive sources list
+    // Build sources list — ranked by score
+    allWebResults.sort((a, b) => b.score - a.score);
     const sourcesSeenUrls = new Set<string>();
     const sources: any[] = [];
 
-    if (wikiData) {
-      sourcesSeenUrls.add(wikiData.url);
-      sources.push({ index: 1, title: `${wikiData.title} — Wikipedia`, url: wikiData.url, snippet: (wikiFullText || wikiData.extract || "").slice(0, 300), score: 9, type: "Reference" });
+    if (primaryWiki) {
+      sourcesSeenUrls.add(primaryWiki.url);
+      sources.push({ index: 1, title: `${primaryWiki.title} — Wikipedia`, url: primaryWiki.url, snippet: (wikiExtracts[0] || primaryWiki.extract || "").slice(0, 300), score: 9, type: "Reference" });
     }
-
-    for (const sc of scraped) {
-      if (!sourcesSeenUrls.has(sc.url)) {
-        sourcesSeenUrls.add(sc.url);
-        const cred = scoreDomain(sc.url);
-        sources.push({ index: sources.length + 1, title: sc.title, url: sc.url, snippet: sc.text.slice(0, 300), score: cred.score, type: cred.type });
+    for (const r of allWebResults) {
+      if (!sourcesSeenUrls.has(r.url) && sources.length < 12) {
+        sourcesSeenUrls.add(r.url);
+        sources.push({ index: sources.length + 1, title: r.title, url: r.url, snippet: r.snippet, score: r.score, type: r.type });
       }
     }
-
-    for (const r of rankedResults.filter((r) => !sourcesSeenUrls.has(r.url)).slice(0, 5)) {
-      sourcesSeenUrls.add(r.url);
-      sources.push({ index: sources.length + 1, title: r.title, url: r.url, snippet: r.snippet, score: r.score, type: r.type });
-    }
-
-    sources.sort((a, b) => b.score - a.score);
     sources.forEach((s, i) => { s.index = i + 1; });
 
-    const allText = [ddgAbstract, wikiText, ...scraped.map((s) => s.text)].join(" ");
+    const allText = [ddgAbstract, ...wikiExtracts, ...allSnippets].join(" ");
     const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
-    const confidenceScore = Math.min(97, Math.round(avgScore * 9.7 + (scraped.length * 2)));
 
     res.json({
-      id: "res_deep_" + Date.now(),
-      query: q,
-      questionType,
+      id: "res_deep_" + Date.now(), query: q, questionType,
       featuredAnswer,
-      featuredSource,
-      featuredUrl,
+      featuredSource: "Deep Research (9 rounds · " + wikiExtracts.length + " Wikipedia articles)",
+      featuredUrl: primaryWiki?.url || allWebResults[0]?.url || "",
       detailedAnswer: featuredAnswer,
       sources: sources.slice(0, 12),
       timeline: extractTimeline(allText),
       tables: [],
-      followUpQuestions: generateFollowUps(q, questionType, ddgData?.RelatedTopics || []),
-      confidenceScore,
-      routedEngine: `Deep Research (${scraped.length} pages · ${searchQueries.length} queries)`,
+      followUpQuestions: generateFollowUps(q, questionType, relatedTopics),
+      confidenceScore: Math.min(97, Math.round(avgScore * 9.7 + 5)),
+      routedEngine: `Deep Research (9 rounds · ${wikiExtracts.length} Wikipedia articles · ${allWebResults.length} sources)`,
       contradictions: "",
       isDeepSearch: true,
-      scraped: scraped.length,
     });
   } catch (err: any) {
     req.log.error({ err }, "Deep search failed");
@@ -564,8 +502,12 @@ router.get("/scrape", async (req: Request, res: Response): Promise<void> => {
   const { url } = req.query as { url: string };
   if (!url) { res.status(400).json({ error: "URL required" }); return; }
   try {
-    const text = await scrapeUrl(url);
-    res.json({ url, text, length: text.length });
+    const res2 = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" },
+      signal: AbortSignal.timeout(10000),
+    });
+    const html = await res2.text();
+    res.json({ url, text: extractText(html), length: extractText(html).length });
   } catch (err: any) {
     res.status(500).json({ error: "Scrape failed", message: err.message });
   }

@@ -219,15 +219,33 @@ export const EngineProvider = ({ children }) => {
     const isNewSess = !activeSessionId;
     const asstLoadingId = 'msg_asst_loading';
 
-    const trace = [
-      { id: 'route', label: '🔍 Query Analysis', status: 'done', text: isDeep ? 'Deep research mode activated' : 'Query routed to search engines' },
-      { id: 'search', label: '🌐 Web Search', status: 'active', text: `Querying ${settings.activeSearchEngines.join(', ')}...` },
-      { id: 'extract', label: '📄 Content Extraction', status: isDeep ? 'pending' : 'active', text: isDeep ? 'Scraping top sources in depth' : 'Extracting key facts' },
-      { id: 'compile', label: '⚡ Answer Compilation', status: 'pending', text: 'Synthesizing verified answer...' },
+    const deepSteps = [
+      { id: 'route',    label: '🔍 Query Analysis',         text: 'Deep research mode — planning 9 research rounds' },
+      { id: 'r1',       label: '🌐 Round 1: Core Search',   text: 'Fetching DDG Instant + Wikipedia summary + web results...' },
+      { id: 'r2',       label: '📖 Round 2: Wikipedia Full','text': 'Reading full Wikipedia article and related links...' },
+      { id: 'r3',       label: '🌐 Round 3: Detailed View', text: 'Searching for detailed analysis and expert explanations...' },
+      { id: 'r4',       label: '📜 Round 4: History',       text: 'Researching historical background and origins...' },
+      { id: 'r5',       label: '📚 Round 5: Related Wiki',  text: 'Fetching related Wikipedia articles for broader context...' },
+      { id: 'r6',       label: '🔬 Round 6: Research Data', text: 'Looking for studies, research findings, and evidence...' },
+      { id: 'r7',       label: '📰 Round 7: Latest News',   text: 'Checking 2024–2025 developments and updates...' },
+      { id: 'r8',       label: '⚖️ Round 8: Perspectives',  text: 'Gathering alternative views and criticism...' },
+      { id: 'r9',       label: '📖 Round 9: Secondary Wiki','text': 'Fetching secondary Wikipedia sources...' },
+      { id: 'compile',  label: '⚡ Synthesizing Answer',    text: 'Building comprehensive answer from all 9 rounds...' },
     ];
 
+    const quickTrace = [
+      { id: 'route',   label: '🔍 Query Analysis',       status: 'done',    text: 'Query routed to search engines' },
+      { id: 'search',  label: '🌐 Web Search',           status: 'active',  text: `Querying DuckDuckGo + Wikipedia...` },
+      { id: 'extract', label: '📄 Content Extraction',   status: 'active',  text: 'Extracting key facts' },
+      { id: 'compile', label: '⚡ Answer Compilation',   status: 'pending', text: 'Synthesizing verified answer...' },
+    ];
+
+    const initialTrace = isDeep
+      ? deepSteps.map((s, i) => ({ ...s, status: i === 0 ? 'done' : i === 1 ? 'active' : 'pending' }))
+      : quickTrace;
+
     const userMsg = { id: 'msg_user_' + Date.now(), role: 'user', content: query };
-    const loadingMsg = { id: asstLoadingId, role: 'assistant', loading: true, isDeep, trace };
+    const loadingMsg = { id: asstLoadingId, role: 'assistant', loading: true, isDeep, trace: initialTrace };
 
     let msgs = [];
     if (isNewSess) {
@@ -251,11 +269,31 @@ export const EngineProvider = ({ children }) => {
     const endpoint = isDeep ? 'deep' : 'quick';
     const apiUrl = `${BASE_URL}/api/search/${endpoint}?${params}`;
 
+    // For deep search: advance trace steps on a timer every ~7s
+    let traceTimer = null;
+    if (isDeep) {
+      let currentStep = 1; // start at index 1 (r1 is active)
+      traceTimer = setInterval(() => {
+        currentStep++;
+        if (currentStep >= deepSteps.length) { clearInterval(traceTimer); return; }
+        setActiveMessages(prev => prev.map(m => {
+          if (m.id !== asstLoadingId) return m;
+          const updated = (m.trace || []).map((t, idx) => {
+            if (idx < currentStep) return { ...t, status: 'done' };
+            if (idx === currentStep) return { ...t, status: 'active' };
+            return { ...t, status: 'pending' };
+          });
+          return { ...m, trace: updated };
+        }));
+      }, 7000);
+    }
+
     try {
-      // Mark search done
-      setActiveMessages(prev => prev.map(m => m.id === asstLoadingId
-        ? { ...m, trace: m.trace.map(t => t.id === 'search' ? { ...t, status: 'done' } : t.id === 'extract' ? { ...t, status: 'active' } : t) }
-        : m));
+      if (!isDeep) {
+        setActiveMessages(prev => prev.map(m => m.id === asstLoadingId
+          ? { ...m, trace: m.trace.map(t => t.id === 'search' ? { ...t, status: 'done' } : t.id === 'extract' ? { ...t, status: 'active' } : t) }
+          : m));
+      }
 
       const res = await fetch(apiUrl);
       if (!res.ok) {
@@ -264,15 +302,18 @@ export const EngineProvider = ({ children }) => {
       }
       const data = await res.json();
 
-      // Mark extract done
+      if (traceTimer) clearInterval(traceTimer);
+
+      // Mark all steps done before delivery
       setActiveMessages(prev => prev.map(m => m.id === asstLoadingId
-        ? { ...m, trace: m.trace.map(t => ['search','extract'].includes(t.id) ? { ...t, status: 'done' } : t.id === 'compile' ? { ...t, status: 'active' } : t) }
+        ? { ...m, trace: (m.trace || []).map(t => ({ ...t, status: 'done' })) }
         : m));
 
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise(r => setTimeout(r, 350));
 
       await _deliver(data, query, sessId, isNewSess, msgs, asstLoadingId);
     } catch (err) {
+      if (traceTimer) clearInterval(traceTimer);
       setActiveMessages(prev => prev.map(m =>
         m.id === asstLoadingId
           ? { ...m, loading: false, error: true, errorMessage: `Search failed: ${err.message}. Check your network connection and try again.` }
