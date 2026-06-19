@@ -1,0 +1,37 @@
+Tu ek expert Full-Stack Web Developer aur AI Engineer hai. Tujhe ek "Decentralized Zero-Cost AI Search Engine" aur ek "Embeddable AI Widget" banana hai. Server aur API ki cost $0 rakhni hai. 
+
+Tech stack: Next.js (App Router), Vercel Edge Functions, Tailwind CSS, Transformers.js (ya WebLLM), Cheerio, aur Readability.js.
+
+Niche diye gaye 6 steps ko strictly follow kar ke complete project architecture aur code likh kar de:
+
+STEP 1: ZERO-COST SEARCH API (Vercel Edge Function)
+- Ek serverless edge function bana (`/api/search`) jo user ki query le.
+- CORS issues se bachne ke liye ye function backend se `html.duckduckgo.com` ya `Bing` ko scrape kare (Cheerio library use karke).
+- Top 5 search results ke URLs, titles, aur text snippets fetch kare aur JSON format mein frontend ko bhej de. Koi paid API (jaise Google API ya SerpAPI) use nahi karni.
+
+STEP 2: CLIENT-SIDE DATA CLEANING (Browser Ke Andar)
+- Frontend par jab data aaye, toh `Readability.js` ya custom DOMParser use kar ke us text se faltu ads, scripts, aur menus hata de.
+- Sirf main content (headings aur paragraphs) nikal kar ek clean string bana. Ye saari processing user ke browser (client-side) mein honi chahiye, server par nahi.
+
+STEP 3: LOCAL AI INFERENCE (Transformers.js)
+- Web interface mein `Transformers.js` integrate kar.
+- Ek chhota text-generation ya summarization nano-model (jaise Xenova/distilbart ya phi-3) user ki browser cache mein load karwa (first load par UI mein loading/progress bar dikha).
+- Jo clean data Step 2 se mila hai, wo is local model ko pass kar aur model ko ye prompt de: "Is context ko parh kar user ke sawal ka to-the-point jawab do".
+- Answer generate karte waqt UI par "Typing Effect" (streaming) aana chahiye, bilkul ChatGPT ki tarah.
+
+STEP 4: UI / UX DESIGN (Frontend)
+- Clean, ad-free interface bana. Ek bara search bar center mein ho.
+- Generated answer ke neche un websites ke clickable references/links dikha jahan se data aya hai.
+- Ek "Roman Urdu" toggle button bana, jo active ho toh AI answer ko desi zaban mein likhe.
+
+STEP 5: HUB AND SPOKE (Widget Mode)
+- Is Next.js app mein ek route `/widget` bana jise main apni kisi bhi Headless WordPress, Affiliate, ya Coupon site par as an `iframe` embed kar saku.
+- Widget ka UI compact hona chahiye jisme sirf search bar aur local AI ka answer show ho.
+
+STEP 6: FREEMIUM SUBSCRIPTION LOGIC
+- Supabase ya Firebase ka basic database schema define kar.
+- Free users ko sirf Local Browser AI (Transformers.js) wali searches milengi.
+- Premium (Pro) users ke liye interface mein ek "Deep Research" button bana jo backend par Groq ya kisi cloud AI API ko hit kare. Pro subscription ke liye Stripe ka dummy checkout flow add kar.
+
+Requirements:
+Har file ka code complete aur step-by-step de. Aakhir mein lazmi bata ke Vercel par isay deploy karne ke liye `next.config.js` mein webassembly (WASM) aur Transformers.js ki kya specific settings karni hain taake model browser mein properly chal sake.

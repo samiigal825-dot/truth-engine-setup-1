@@ -75,6 +75,8 @@
     "zod": "catalog:"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
+    "@mozilla/readability": "^0.6.0",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.6",
     "firebase": "^12.15.0"

@@ -1,17 +1,23 @@
+import { useState } from 'react';
+import { Switch, Route } from 'wouter';
 import { AuthProvider } from './contexts/AuthContext';
 import { EngineProvider } from './contexts/EngineContext';
+import { AIProvider } from './contexts/AIContext';
+import { ProProvider } from './contexts/ProContext';
 import Sidebar from './components/Sidebar';
 import ChatFeed from './components/ChatFeed';
 import DashboardPanel from './components/DashboardPanel';
 import AuthModal from './components/AuthModal';
 import SettingsModal from './components/SettingsModal';
-import { useState } from 'react';
+import Widget from './pages/Widget';
+import Upgrade from './pages/Upgrade';
 
 function MainAppContent() {
   const [activeTab, setActiveTab] = useState('search');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [romanUrdu, setRomanUrdu] = useState(false);
 
   return (
     <div className="app-container">
@@ -29,6 +35,8 @@ function MainAppContent() {
           <ChatFeed
             setSidebarOpen={setSidebarOpen}
             sidebarOpen={sidebarOpen}
+            romanUrdu={romanUrdu}
+            setRomanUrdu={setRomanUrdu}
           />
         )}
 
@@ -52,25 +60,26 @@ function MainAppContent() {
         )}
       </div>
 
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-      />
-
-      <SettingsModal
-        isOpen={settingsModalOpen}
-        onClose={() => setSettingsModalOpen(false)}
-      />
+      <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      <SettingsModal isOpen={settingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
     </div>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <EngineProvider>
-        <MainAppContent />
-      </EngineProvider>
-    </AuthProvider>
+    <AIProvider>
+      <ProProvider>
+        <AuthProvider>
+          <EngineProvider>
+            <Switch>
+              <Route path="/widget" component={Widget} />
+              <Route path="/upgrade" component={Upgrade} />
+              <Route component={MainAppContent} />
+            </Switch>
+          </EngineProvider>
+        </AuthProvider>
+      </ProProvider>
+    </AIProvider>
   );
 }

@@ -365,21 +365,10 @@ const WelcomeScreen = ({ onSearch, suggestions }) => {
 
 // ─── Input Area ───────────────────────────────────────────────────────────────
 const InputArea = ({ onSearch }) => {
-  const { settings, dailyUsage, searchFocus, setSearchFocus, searchTimeframe, setSearchTimeframe } = useEngine();
+  const { settings, dailyUsage } = useEngine();
   const [query, setQuery] = useState('');
   const [deepMode, setDeepMode] = useState(false);
-  const [timeOpen, setTimeOpen] = useState(false);
   const textRef = useRef(null);
-
-  const focusOptions = [
-    { key: 'all', label: '🌐 All' },
-    { key: 'academic', label: '🎓 Academic' },
-    { key: 'government', label: '🏛️ Gov' },
-    { key: 'news', label: '📰 News' },
-    { key: 'docs', label: '📄 Docs' },
-  ];
-
-  const timeOptions = ['Anytime', 'Past Day', 'Past Week', 'Past Month', 'Past Year'];
 
   const handleSubmit = () => {
     const q = query.trim();
@@ -396,76 +385,70 @@ const InputArea = ({ onSearch }) => {
 
   return (
     <div className="input-area">
-      {/* Focus Filters */}
-      <div className="focus-bar">
-        <div className="focus-pills">
-          <span className="focus-label">FOCUS</span>
-          {focusOptions.map(f => (
-            <button key={f.key} className={`focus-pill ${searchFocus === f.key ? 'active' : ''}`} onClick={() => setSearchFocus(f.key)}>
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <div className="engine-info">
-          <span className="focus-label">ENGINE</span>
-          <span className="engine-chip">
-            <Globe size={11} />
-            {settings.braveKey ? 'Brave' : settings.serperKey ? 'Google' : 'DDG'} + Wiki
-          </span>
-          <span className="focus-label" style={{ marginLeft: 8 }}>TIME</span>
-          <div style={{ position: 'relative' }}>
-            <button className="engine-chip time-chip" onClick={() => setTimeOpen(o => !o)}>
-              <Clock size={11} />
-              {searchTimeframe === 'anytime' ? 'Anytime' : searchTimeframe}
-              <ChevronDown size={11} />
-            </button>
-            {timeOpen && (
-              <div className="time-dropdown">
-                {timeOptions.map(t => (
-                  <button key={t} className={`time-option ${searchTimeframe === t.toLowerCase().replace(/ /g, '_') || (t === 'Anytime' && searchTimeframe === 'anytime') ? 'active' : ''}`}
-                    onClick={() => { setSearchTimeframe(t === 'Anytime' ? 'anytime' : t.toLowerCase().replace(/ /g, '_')); setTimeOpen(false); }}>
-                    {t}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Input Box */}
+      {/* Mode Toggle + Input */}
       <div className="input-box-wrapper">
-        <div className="input-box">
-          <button className="attach-btn" title="Deep Search mode" onClick={() => setDeepMode(m => !m)}
-            style={{ color: deepMode ? 'var(--accent)' : 'var(--text-muted)' }}>
-            {deepMode ? <Zap size={16} style={{ color: 'var(--accent)' }} /> : <Paperclip size={16} />}
+        {/* Fast / Deep toggle inside wrapper, above box */}
+        <div style={{ maxWidth: 740, margin: '0 auto 8px', display: 'flex', gap: 6 }}>
+          <button
+            onClick={() => setDeepMode(false)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 5,
+              padding: '4px 12px', borderRadius: 20, border: '1px solid',
+              fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer',
+              fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
+              background: !deepMode ? 'var(--accent-light)' : 'transparent',
+              borderColor: !deepMode ? 'var(--accent)' : 'var(--border-color)',
+              color: !deepMode ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            <Search size={12} /> Fast
           </button>
+          <button
+            onClick={() => setDeepMode(true)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 5,
+              padding: '4px 12px', borderRadius: 20, border: '1px solid',
+              fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer',
+              fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
+              background: deepMode ? 'var(--accent-light)' : 'transparent',
+              borderColor: deepMode ? 'var(--accent)' : 'var(--border-color)',
+              color: deepMode ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          >
+            <Zap size={12} /> Deep Research
+          </button>
+        </div>
+
+        <div className="input-box">
           <textarea
             ref={textRef}
             className="search-textarea"
-            placeholder={deepMode ? "Deep search query..." : "Ask anything or search the web..."}
+            placeholder={deepMode ? 'Deep research query...' : 'Ask anything or search the web...'}
             value={query}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={handleKey}
             rows={1}
           />
-          <button className={`send-btn ${query.trim() ? 'active' : ''}`} onClick={handleSubmit} disabled={!query.trim()}>
+          <button
+            className={`send-btn ${query.trim() ? 'active' : ''}`}
+            onClick={handleSubmit}
+            disabled={!query.trim()}
+          >
             <ArrowUp size={16} />
           </button>
         </div>
       </div>
 
-      {/* Status Bar */}
+      {/* Minimal Status Bar */}
       <div className="status-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span>Limit: {dailyUsage.count} / {settings.dailyLimit}</span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          {dailyUsage.count} / {settings.dailyLimit} searches today
           <div className="usage-bar">
             <div className="usage-bar-fill" style={{ width: `${usedPct}%`, background: usedPct > 80 ? 'var(--error)' : 'var(--accent)' }} />
           </div>
-        </div>
-        <span>Free · {settings.braveKey || settings.serperKey ? 'API Key active' : 'No key needed'}</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {deepMode ? <><Zap size={10} style={{ color: 'var(--accent)' }} /> Deep Mode</> : <><Search size={10} /> Quick Search</>}
+        </span>
+        <span style={{ color: usedPct > 80 ? 'var(--warning)' : 'var(--text-muted)' }}>
+          {usedPct > 80 ? 'Limit nearly reached' : 'Free · No key needed'}
         </span>
       </div>
     </div>
