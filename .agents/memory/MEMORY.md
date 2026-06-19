@@ -1,0 +1,1 @@
+- [TruthEngine architecture](truth-engine-arch.md) — search-first app (DDG + Wikipedia, free), no AI; components are .jsx not .tsx
