@@ -1,14 +1,14 @@
 // src/components/SettingsModal.jsx
 import React, { useState } from 'react';
 import { useEngine } from '../contexts/EngineContext';
-import { useAuth } from '../contexts/AuthContext';
+import { useUser } from '@clerk/react';
 import { X, Sliders, Database, Key, Trash2, Shield, Settings, Sparkles, Eye, Info, Layers } from 'lucide-react';
 
 export default function SettingsModal({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   const { settings, saveSettings, clearHistory } = useEngine();
-  const { user } = useAuth();
+  const { user } = useUser();
   const [activeSubTab, setActiveSubTab] = useState('general');
   const [successMsg, setSuccessMsg] = useState(false);
 

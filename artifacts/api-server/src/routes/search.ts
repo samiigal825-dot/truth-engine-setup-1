@@ -9,7 +9,7 @@ function detectQuestionType(q: string): string {
   if (/^[\d\s+\-*/().^%]+$/.test(q) && /[+\-*/]/.test(q)) return "math";
   if (/^(what is|what are|define|definition|meaning of|who is|who are|what does)/i.test(lower)) return "definition";
   if (/^(how to|how do|how can|how does|steps to|guide to|tutorial|procedure)/i.test(lower)) return "howto";
-  if (/ vs\.? | versus | compare |difference between | or /i.test(lower)) return "comparison";
+  if (/ vs\.? | versus | compare |difference between/i.test(lower)) return "comparison";
   if (/(latest|news|recent|today|current events|update|breaking)/i.test(lower)) return "news";
   if (/(when did|timeline|history of|historical|founded|invented|created|year|date)/i.test(lower)) return "historical";
   if (/^why /i.test(lower)) return "explanatory";
@@ -21,13 +21,14 @@ function scoreDomain(url: string): { score: number; type: string } {
   try {
     const host = new URL(url).hostname.toLowerCase();
     if (host.endsWith(".gov") || /\.gov\.[a-z]{2}$/.test(host)) return { score: 10, type: "Government" };
-    if (host.endsWith(".edu") || /\.edu\.[a-z]{2}$/.test(host) || /\.ac\.[a-z]{2}$/.test(host)) return { score: 10, type: "Academic" };
+    if (host.endsWith(".edu") || /\.ac\.[a-z]{2}$/.test(host)) return { score: 10, type: "Academic" };
     if (host.includes("wikipedia.org")) return { score: 9, type: "Reference" };
     if (host.startsWith("docs.") || host.startsWith("developer.") || host.includes("github.com")) return { score: 9, type: "Official Docs" };
-    const major = ["reuters.com", "bbc.com", "bbc.co.uk", "apnews.com", "nature.com", "arxiv.org", "bloomberg.com", "nytimes.com", "theguardian.com", "scientificamerican.com"];
+    if (host.includes("nature.com") || host.includes("arxiv.org") || host.includes("pubmed.ncbi")) return { score: 9, type: "Academic" };
+    const major = ["reuters.com", "bbc.com", "apnews.com", "bloomberg.com", "nytimes.com", "theguardian.com", "scientificamerican.com", "britannica.com"];
     if (major.some((p) => host.includes(p))) return { score: 8, type: "Major Publication" };
-    const low = ["reddit.com", "quora.com", "pinterest.com", "ezinearticles.com"];
-    if (low.some((p) => host.includes(p))) return { score: 4, type: "Community" };
+    const low = ["reddit.com", "quora.com", "pinterest.com"];
+    if (low.some((p) => host.includes(p))) return { score: 3, type: "Community" };
     return { score: 6, type: "General Web" };
   } catch {
     return { score: 3, type: "Unknown" };
@@ -42,52 +43,132 @@ function extractText(html: string): string {
     .replace(/<header[\s\S]*?<\/header>/gi, "")
     .replace(/<footer[\s\S]*?<\/footer>/gi, "")
     .replace(/<aside[\s\S]*?<\/aside>/gi, "")
+    .replace(/<form[\s\S]*?<\/form>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
     .trim()
-    .slice(0, 4000);
+    .slice(0, 8000);
 }
 
 function parseDDGHtml(html: string): Array<{ title: string; url: string; snippet: string }> {
   const results: Array<{ title: string; url: string; snippet: string }> = [];
-  // Extract result blocks
-  const blockPattern = /<div[^>]*class="[^"]*result[^"]*links[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi;
-  let block;
-  while ((block = blockPattern.exec(html)) !== null && results.length < 10) {
-    const content = block[1];
-    const titleMatch = content.match(/class="result__a"[^>]*>([^<]+)<\/a>/i);
-    const urlMatch = content.match(/uddg=([^&"]+)/i);
-    const snippetMatch = content.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
-    if (titleMatch && urlMatch) {
-      let url = "";
-      try { url = decodeURIComponent(urlMatch[1]); } catch { url = urlMatch[1]; }
-      if (url.startsWith("http")) {
-        const snippet = snippetMatch ? snippetMatch[1].replace(/<[^>]+>/g, "").trim() : "";
-        results.push({ title: titleMatch[1].trim(), url, snippet });
-      }
-    }
+  const linkPattern = /href="\/\/duckduckgo\.com\/l\/\?uddg=([^&"]+)[^"]*"[^>]*>([^<]{5,120})<\/a>/gi;
+  const snipPattern = /class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi;
+  const links: Array<{ title: string; url: string }> = [];
+  let m;
+  while ((m = linkPattern.exec(html)) !== null && links.length < 12) {
+    try {
+      const url = decodeURIComponent(m[1]);
+      if (url.startsWith("http")) links.push({ title: m[2].trim(), url });
+    } catch { /* skip */ }
   }
-
-  // Fallback: simpler pattern
-  if (results.length === 0) {
-    const linkPattern = /href="\/\/duckduckgo\.com\/l\/\?uddg=([^&"]+)[^"]*"[^>]*>([^<]{5,100})<\/a>/gi;
-    const snipPattern = /class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div)>/gi;
-    const links: Array<{ title: string; url: string }> = [];
-    let m;
-    while ((m = linkPattern.exec(html)) !== null && links.length < 10) {
-      try {
-        const url = decodeURIComponent(m[1]);
-        if (url.startsWith("http")) links.push({ title: m[2].trim(), url });
-      } catch { /* skip */ }
-    }
-    const snippets: string[] = [];
-    while ((m = snipPattern.exec(html)) !== null && snippets.length < 10) {
-      snippets.push(m[1].replace(/<[^>]+>/g, "").trim());
-    }
-    links.forEach((l, i) => results.push({ ...l, snippet: snippets[i] || "" }));
+  const snippets: string[] = [];
+  while ((m = snipPattern.exec(html)) !== null && snippets.length < 12) {
+    snippets.push(m[1].replace(/<[^>]+>/g, "").trim());
   }
-
+  links.forEach((l, i) => results.push({ ...l, snippet: snippets[i] || "" }));
   return results;
+}
+
+function extractKeySentences(text: string, query: string, maxSentences: number): string[] {
+  const queryWords = query.toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 60 && s.length < 400);
+
+  const scored = sentences.map((s) => {
+    const lower = s.toLowerCase();
+    let score = 0;
+    for (const w of queryWords) if (lower.includes(w)) score += 2;
+    if (/\d/.test(s)) score += 1;
+    if (s.length > 100 && s.length < 300) score += 1;
+    return { s, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const { s } of scored) {
+    const key = s.slice(0, 40).toLowerCase();
+    if (!seen.has(key) && result.length < maxSentences) {
+      seen.add(key);
+      result.push(s);
+    }
+  }
+  return result;
+}
+
+function buildAnswer(
+  query: string,
+  questionType: string,
+  sources: Array<{ url: string; text: string; title: string }>,
+  wikiText: string,
+  ddgAbstract: string,
+  isDeep: boolean
+): string {
+  const allText = [ddgAbstract, wikiText, ...sources.map((s) => s.text)].filter(Boolean).join(" ");
+
+  const keySentences = extractKeySentences(allText, query, isDeep ? 18 : 8);
+
+  if (!keySentences.length && ddgAbstract) return ddgAbstract;
+  if (!keySentences.length && wikiText) return wikiText.slice(0, 600);
+  if (!keySentences.length) return "";
+
+  if (!isDeep) {
+    return keySentences.slice(0, 5).join(" ");
+  }
+
+  // Deep: build structured sections
+  const sections: string[] = [];
+
+  const overview = wikiText
+    ? wikiText.split(/\n/).slice(0, 3).join(" ").slice(0, 600)
+    : keySentences.slice(0, 3).join(" ");
+  if (overview) sections.push("## Overview\n" + overview);
+
+  const remaining = keySentences.slice(wikiText ? 0 : 3);
+  if (remaining.length >= 3) {
+    const factPairs = remaining.slice(0, 6);
+    const factList = factPairs.map((s) => `- ${s}`).join("\n");
+    sections.push("## Key Findings\n" + factList);
+  }
+
+  if (questionType === "howto") {
+    const howtoSentences = keySentences.filter((s) =>
+      /step|first|then|next|finally|you should|you can|you need|make sure|ensure/i.test(s)
+    ).slice(0, 5);
+    if (howtoSentences.length > 0) {
+      sections.push("## Steps\n" + howtoSentences.map((s, i) => `${i + 1}. ${s}`).join("\n"));
+    }
+  }
+
+  if (questionType === "historical") {
+    const historySentences = keySentences.filter((s) => /\b(19|20)\d\d\b/.test(s)).slice(0, 5);
+    if (historySentences.length > 0) {
+      sections.push("## Historical Context\n" + historySentences.join(" "));
+    }
+  }
+
+  const analyseSentences = remaining.slice(6, 12);
+  if (analyseSentences.length >= 2) {
+    sections.push("## Detailed Analysis\n" + analyseSentences.join(" "));
+  }
+
+  const sourceCites = sources
+    .slice(0, 4)
+    .map((s) => `- **${s.title || new URL(s.url).hostname}**: ${s.text.slice(0, 150)}...`)
+    .join("\n");
+  if (sourceCites) sections.push("## Source Insights\n" + sourceCites);
+
+  return sections.join("\n\n");
 }
 
 function extractTimeline(text: string): Array<{ date: string; event: string }> {
@@ -100,11 +181,11 @@ function extractTimeline(text: string): Array<{ date: string; event: string }> {
       const key = yearMatch[1] + s.slice(0, 20);
       if (!seen.has(key)) {
         seen.add(key);
-        events.push({ date: yearMatch[1], event: s.trim().slice(0, 140) });
+        events.push({ date: yearMatch[1], event: s.trim().slice(0, 160) });
       }
     }
   }
-  return events.sort((a, b) => parseInt(a.date) - parseInt(b.date)).slice(0, 7);
+  return events.sort((a, b) => parseInt(a.date) - parseInt(b.date)).slice(0, 8);
 }
 
 function generateFollowUps(q: string, type: string, relatedTopics: any[]): string[] {
@@ -113,144 +194,114 @@ function generateFollowUps(q: string, type: string, relatedTopics: any[]): strin
   const ddgFollowUps = relatedTopics.slice(0, 2).map((t: any) => t.Text?.split(" - ")[0] || "").filter(Boolean);
   const typeFollowUps: Record<string, string[]> = {
     definition: [`Examples of ${base}?`, `History of ${base}?`, `How does ${base} work?`],
-    howto: [`What are the prerequisites for ${base}?`, `Common mistakes in ${base}?`, `Best practices for ${base}?`],
-    comparison: [`Which is more popular: ${q.replace(/ vs.* /i, " or ")}?`, `Cost comparison for ${q}?`],
-    news: [`Latest updates on ${base}?`, `Background on ${base}?`, `Impact of ${base}?`],
-    historical: [`Significance of ${base}?`, `What happened after ${base}?`, `Key figures in ${base}?`],
-    general: [`More about ${base}?`, `Recent developments in ${base}?`, `Expert opinions on ${base}?`],
+    howto: [`Prerequisites for ${base}?`, `Common mistakes in ${base}?`, `Best tools for ${base}?`],
+    comparison: [`Which is better for beginners: ${q.replace(/ vs.* /i, " or ")}?`, `Cost comparison?`],
+    news: [`Background on ${base}?`, `Impact of ${base}?`, `What happens next?`],
+    historical: [`Significance of ${base}?`, `Key figures involved?`, `Long-term impact?`],
+    general: [`How does ${base} work?`, `Why is ${base} important?`, `Latest research on ${base}?`],
   };
   const suggested = (typeFollowUps[type] || typeFollowUps.general).slice(0, 2);
-  return [...new Set([...ddgFollowUps, ...suggested])].slice(0, 4);
+  return [...new Set([...ddgFollowUps, ...suggested])].slice(0, 5);
 }
 
-// ─── Data Fetchers ───────────────────────────────────────────────────────────
+// ─── Fetchers ────────────────────────────────────────────────────────────────
 
 async function fetchDDGInstant(query: string): Promise<any> {
   const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
   const res = await fetch(url, {
-    headers: { "User-Agent": "TruthEngine/1.0 (knowledge research tool)" },
-    signal: AbortSignal.timeout(7000),
+    headers: { "User-Agent": "TruthEngine/2.0 (research tool)" },
+    signal: AbortSignal.timeout(8000),
   });
   return res.json();
 }
 
-async function fetchDDGHtml(query: string, focus: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
-  let q = query;
-  if (focus === "academic") q += " arxiv.org OR scholar site:.edu";
-  if (focus === "government") q = "site:.gov " + query;
-  if (focus === "docs") q += " documentation official";
-  if (focus === "news") q += " -site:reddit.com -site:quora.com";
-
-  const body = new URLSearchParams({ q, kl: "us-en", df: "" });
+async function fetchDDGHtml(query: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  const body = new URLSearchParams({ q: query, kl: "us-en" });
   const res = await fetch("https://html.duckduckgo.com/html/", {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
       Accept: "text/html,application/xhtml+xml",
     },
     body: body.toString(),
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(12000),
   });
-  const html = await res.text();
-  return parseDDGHtml(html);
+  return parseDDGHtml(await res.text());
 }
 
-async function fetchWikipedia(query: string): Promise<any> {
-  const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3&srprop=snippet`;
-  const searchRes = await fetch(searchUrl, {
-    headers: { "User-Agent": "TruthEngine/1.0 (research; contact@example.com)" },
-    signal: AbortSignal.timeout(6000),
-  });
+async function fetchWikipediaSummary(query: string): Promise<any> {
+  const searchRes = await fetch(
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3&srprop=snippet`,
+    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
+  );
   const searchData = await searchRes.json();
   const top = searchData?.query?.search?.[0];
   if (!top) return null;
 
-  const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(top.title)}`;
-  const summaryRes = await fetch(summaryUrl, {
-    headers: { "User-Agent": "TruthEngine/1.0" },
-    signal: AbortSignal.timeout(6000),
-  });
+  const summaryRes = await fetch(
+    `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(top.title)}`,
+    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
+  );
   const data = await summaryRes.json();
   return {
     title: data.title,
     extract: data.extract || "",
     url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(top.title)}`,
-    thumbnail: data.thumbnail?.source || null,
-    description: data.description || "",
   };
 }
 
 async function fetchWikipediaFull(title: string): Promise<string> {
-  const url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts&exintro=1&explaintext=1&format=json`;
-  const res = await fetch(url, {
-    headers: { "User-Agent": "TruthEngine/1.0" },
-    signal: AbortSignal.timeout(8000),
-  });
+  const res = await fetch(
+    `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts&explaintext=1&format=json`,
+    { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(10000) }
+  );
   const data = await res.json();
   const pages = data?.query?.pages || {};
   const page = Object.values(pages)[0] as any;
-  return page?.extract?.slice(0, 6000) || "";
-}
-
-async function fetchBrave(query: string, key: string, focus: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
-  let q = query;
-  if (focus === "academic") q += " site:arxiv.org OR site:scholar.google.com";
-  if (focus === "government") q += " site:.gov";
-  if (focus === "news") q += " news";
-  if (focus === "docs") q += " documentation";
-
-  const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=8&result_filter=web`;
-  const res = await fetch(url, {
-    headers: { "Accept": "application/json", "X-Subscription-Token": key },
-    signal: AbortSignal.timeout(8000),
-  });
-  const data = await res.json();
-  return (data?.web?.results || []).map((r: any) => ({
-    title: r.title,
-    url: r.url,
-    snippet: r.description || "",
-  }));
-}
-
-async function fetchSerper(query: string, key: string, focus: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
-  let q = query;
-  if (focus === "academic") q += " site:arxiv.org OR site:scholar.google.com";
-  if (focus === "government") q += " site:.gov";
-  if (focus === "news") q += " news";
-
-  const res = await fetch("https://google.serper.dev/search", {
-    method: "POST",
-    headers: { "X-API-KEY": key, "Content-Type": "application/json" },
-    body: JSON.stringify({ q }),
-    signal: AbortSignal.timeout(8000),
-  });
-  const data = await res.json();
-  const organic = data?.organic || [];
-  const answerBox = data?.answerBox;
-  const results = organic.map((r: any) => ({ title: r.title, url: r.link, snippet: r.snippet || "" }));
-  if (answerBox?.answer || answerBox?.snippet) {
-    results.unshift({ title: answerBox.title || "Featured Answer", url: organic[0]?.link || "", snippet: answerBox.answer || answerBox.snippet });
-  }
-  return results;
+  return page?.extract?.slice(0, 10000) || "";
 }
 
 async function scrapeUrl(url: string): Promise<string> {
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
-      Accept: "text/html",
+      Accept: "text/html,application/xhtml+xml",
     },
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(12000),
   });
-  const html = await res.text();
-  return extractText(html);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const ct = res.headers.get("content-type") || "";
+  if (!ct.includes("html")) throw new Error("Not HTML");
+  return extractText(await res.text());
 }
 
-// ─── Main Routes ─────────────────────────────────────────────────────────────
+// Controlled concurrency scraper: batches to avoid hammering servers
+async function scrapeInBatches(
+  items: Array<{ url: string; title: string }>,
+  batchSize: number,
+  delayMs: number
+): Promise<Array<{ url: string; title: string; text: string }>> {
+  const results: Array<{ url: string; title: string; text: string }> = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    const batch = items.slice(i, i + batchSize);
+    const settled = await Promise.allSettled(batch.map((item) => scrapeUrl(item.url)));
+    settled.forEach((r, idx) => {
+      if (r.status === "fulfilled" && r.value.length > 150) {
+        results.push({ url: batch[idx].url, title: batch[idx].title, text: r.value });
+      }
+    });
+    if (i + batchSize < items.length) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return results;
+}
+
+// ─── Quick Search ─────────────────────────────────────────────────────────────
 
 router.get("/quick", async (req: Request, res: Response): Promise<void> => {
-  const { q, focus = "all", braveKey = "", serperKey = "", engines = "all" } = req.query as Record<string, string>;
+  const { q } = req.query as Record<string, string>;
 
   if (!q || q.trim().length < 2) {
     res.status(400).json({ error: "Query too short" });
@@ -258,119 +309,71 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
   }
 
   const questionType = detectQuestionType(q);
-  const activeEngines = engines === "all" ? ["duckduckgo", "wikipedia"] : engines.split(",");
 
   try {
-    const tasks: Promise<any>[] = [];
-    const taskNames: string[] = [];
+    // Phase 1: DDG Instant + Wikipedia + HTML results in parallel
+    const [ddgResult, wikiResult, webResult] = await Promise.allSettled([
+      fetchDDGInstant(q),
+      fetchWikipediaSummary(q),
+      fetchDDGHtml(q),
+    ]);
 
-    if (activeEngines.includes("duckduckgo")) {
-      tasks.push(fetchDDGInstant(q));
-      taskNames.push("ddg_instant");
-      tasks.push(fetchDDGHtml(q, focus));
-      taskNames.push("ddg_web");
-    } else {
-      tasks.push(Promise.resolve(null));
-      taskNames.push("ddg_instant");
-      tasks.push(Promise.resolve([]));
-      taskNames.push("ddg_web");
-    }
+    const ddgData = ddgResult.status === "fulfilled" ? ddgResult.value : null;
+    const wikiData = wikiResult.status === "fulfilled" ? wikiResult.value : null;
+    let webResults: Array<{ title: string; url: string; snippet: string }> =
+      webResult.status === "fulfilled" ? webResult.value : [];
 
-    if (activeEngines.includes("wikipedia")) {
-      tasks.push(fetchWikipedia(q));
-      taskNames.push("wikipedia");
-    } else {
-      tasks.push(Promise.resolve(null));
-      taskNames.push("wikipedia");
-    }
+    // Phase 2: Scrape top 3 results for real content
+    const toScrape = webResults
+      .filter((r) => scoreDomain(r.url).score >= 6)
+      .slice(0, 3)
+      .map((r) => ({ url: r.url, title: r.title }));
 
-    // Optional API providers
-    if (braveKey && activeEngines.includes("brave")) {
-      tasks.push(fetchBrave(q, braveKey, focus));
-      taskNames.push("brave");
-    }
-    if (serperKey && (activeEngines.includes("google") || activeEngines.includes("serper"))) {
-      tasks.push(fetchSerper(q, serperKey, focus));
-      taskNames.push("serper");
-    }
+    const scraped = await scrapeInBatches(toScrape, 3, 800);
 
-    const settled = await Promise.allSettled(tasks);
-    const results: Record<string, any> = {};
-    settled.forEach((r, i) => {
-      results[taskNames[i]] = r.status === "fulfilled" ? r.value : null;
-    });
+    // Phase 3: Build answer
+    const wikiText = wikiData?.extract || "";
+    const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
 
-    const ddgData = results.ddg_instant;
-    const wikiData = results.wikipedia;
-    let webResults: Array<{ title: string; url: string; snippet: string }> = results.ddg_web || [];
+    const answer = buildAnswer(q, questionType, scraped, wikiText, ddgAbstract, false);
 
-    // If brave/serper results exist, prepend them
-    if (results.brave) webResults = [...results.brave, ...webResults];
-    if (results.serper) webResults = [...results.serper, ...webResults];
+    const featuredAnswer = answer || ddgAbstract || wikiText.slice(0, 500) || "";
+    const featuredSource =
+      answer && scraped.length > 0
+        ? "Web Research"
+        : wikiData
+          ? "Wikipedia"
+          : ddgData?.AbstractSource || "DuckDuckGo";
+    const featuredUrl =
+      scraped[0]?.url || wikiData?.url || ddgData?.AbstractURL || "";
 
-    // Deduplicate by URL
+    // Build sources
     const seenUrls = new Set<string>();
-    webResults = webResults.filter((r) => { if (seenUrls.has(r.url)) return false; seenUrls.add(r.url); return true; });
+    const sources: any[] = [];
 
-    // Build featured answer (Google AI overview equivalent)
-    let featuredAnswer = "";
-    let featuredSource = "";
-    let featuredUrl = "";
-
-    if (ddgData?.Answer && ddgData.Answer.length > 5) {
-      featuredAnswer = ddgData.Answer;
-      featuredSource = "Direct Answer";
-      featuredUrl = ddgData.AbstractURL || "";
-    } else if (ddgData?.AbstractText && ddgData.AbstractText.length > 80) {
-      featuredAnswer = ddgData.AbstractText;
-      featuredSource = ddgData.AbstractSource || "DuckDuckGo";
-      featuredUrl = ddgData.AbstractURL || "";
+    if (wikiData) {
+      seenUrls.add(wikiData.url);
+      sources.push({ index: 1, title: `${wikiData.title} — Wikipedia`, url: wikiData.url, snippet: wikiText.slice(0, 280), score: 9, type: "Reference" });
     }
 
-    // Wikipedia as primary source for definitions / no DDG abstract
-    if (!featuredAnswer && wikiData?.extract) {
-      featuredAnswer = wikiData.extract.length > 600 ? wikiData.extract.slice(0, 600) + "..." : wikiData.extract;
-      featuredSource = "Wikipedia";
-      featuredUrl = wikiData.url;
+    for (const r of webResults.slice(0, 8)) {
+      if (!seenUrls.has(r.url)) {
+        seenUrls.add(r.url);
+        const cred = scoreDomain(r.url);
+        const scrapeEntry = scraped.find((s) => s.url === r.url);
+        sources.push({
+          index: sources.length + 1,
+          title: r.title,
+          url: r.url,
+          snippet: scrapeEntry ? scrapeEntry.text.slice(0, 300) : r.snippet,
+          score: cred.score,
+          type: cred.type,
+        });
+      }
     }
 
-    // Snippet-based fallback
-    if (!featuredAnswer && webResults.length > 0) {
-      featuredAnswer = webResults[0].snippet || webResults[0].title;
-      featuredSource = new URL(webResults[0].url).hostname.replace("www.", "");
-      featuredUrl = webResults[0].url;
-    }
-
-    // Build sources list
-    const sources = webResults.slice(0, 8).map((r, i) => {
-      const cred = scoreDomain(r.url);
-      return { index: i + 1, title: r.title, url: r.url, snippet: r.snippet, score: cred.score, type: cred.type };
-    });
-
-    // Insert Wikipedia as a top source if not already present
-    if (wikiData && !sources.some((s) => s.url.includes("wikipedia.org"))) {
-      sources.unshift({
-        index: 0,
-        title: (wikiData.title || "Wikipedia") + " — Wikipedia",
-        url: wikiData.url,
-        snippet: (wikiData.extract || "").slice(0, 250),
-        score: 9,
-        type: "Reference",
-      });
-    }
-    sources.forEach((s, i) => { s.index = i + 1; });
-
-    const avgScore = sources.length > 0 ? sources.reduce((sum, s) => sum + s.score, 0) / sources.length : 5;
-    const confidenceScore = Math.min(95, Math.round(avgScore * 9.5));
-
-    const timeline = extractTimeline(featuredAnswer + " " + (wikiData?.extract || ""));
-    const followUpQuestions = generateFollowUps(q, questionType, ddgData?.RelatedTopics || []);
-
-    const routedEngines = [];
-    if (ddgData) routedEngines.push("DuckDuckGo");
-    if (wikiData) routedEngines.push("Wikipedia");
-    if (results.brave) routedEngines.push("Brave");
-    if (results.serper) routedEngines.push("Google (Serper)");
+    const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
+    const confidenceScore = Math.min(94, Math.round(avgScore * 9.4 + (scraped.length * 3)));
 
     res.json({
       id: "res_" + Date.now(),
@@ -381,11 +384,11 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
       featuredUrl,
       detailedAnswer: featuredAnswer,
       sources: sources.slice(0, 9),
-      timeline,
+      timeline: extractTimeline(featuredAnswer + " " + wikiText),
       tables: [],
-      followUpQuestions,
+      followUpQuestions: generateFollowUps(q, questionType, ddgData?.RelatedTopics || []),
       confidenceScore,
-      routedEngine: routedEngines.join(" + ") || "TruthEngine",
+      routedEngine: `Web Research (${scraped.length} pages scraped)`,
       contradictions: "",
     });
   } catch (err: any) {
@@ -394,9 +397,10 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Deep Search: multi-query + URL scraping
+// ─── Deep Search ─────────────────────────────────────────────────────────────
+
 router.get("/deep", async (req: Request, res: Response): Promise<void> => {
-  const { q, focus = "all", braveKey = "", serperKey = "", engines = "all" } = req.query as Record<string, string>;
+  const { q } = req.query as Record<string, string>;
 
   if (!q || q.trim().length < 2) {
     res.status(400).json({ error: "Query too short" });
@@ -404,124 +408,132 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
   }
 
   const questionType = detectQuestionType(q);
-
-  // Generate sub-queries for broader coverage
   const words = q.split(" ").filter((w) => w.length > 3);
-  const subQueries = [q, `${q} explained`, `${q} overview facts`, words.slice(0, 3).join(" ")].slice(0, 3);
+
+  // Generate diverse search queries for broader coverage
+  const searchQueries = [
+    q,
+    `${q} explained in detail`,
+    `${q} research analysis`,
+    `${q} facts history`,
+    words.slice(0, 4).join(" ") + " overview",
+  ].slice(0, 5);
 
   try {
-    // Run all sub-queries in parallel
-    const [primary, wikiData, ...subResults] = await Promise.allSettled([
+    // Phase 1: Run all search queries + Wikipedia in parallel
+    const [ddgResult, wikiResult, ...htmlResults] = await Promise.allSettled([
       fetchDDGInstant(q),
-      fetchWikipedia(q),
-      ...subQueries.map((sq) => fetchDDGHtml(sq, focus)),
+      fetchWikipediaSummary(q),
+      ...searchQueries.map((sq) => fetchDDGHtml(sq)),
     ]);
 
-    const ddgData = primary.status === "fulfilled" ? primary.value : null;
-    const wiki = wikiData.status === "fulfilled" ? wikiData.value : null;
+    const ddgData = ddgResult.status === "fulfilled" ? ddgResult.value : null;
+    const wikiData = wikiResult.status === "fulfilled" ? wikiResult.value : null;
 
-    // Aggregate all web results
-    let allWebResults: Array<{ title: string; url: string; snippet: string }> = [];
-    for (const r of subResults) {
-      if (r.status === "fulfilled") allWebResults = [...allWebResults, ...(r.value as any[])];
+    // Aggregate and score all web results
+    let allWebResults: Array<{ title: string; url: string; snippet: string; score: number; type: string }> = [];
+    for (const r of htmlResults) {
+      if (r.status === "fulfilled") {
+        for (const item of r.value) {
+          const cred = scoreDomain(item.url);
+          allWebResults.push({ ...item, ...cred });
+        }
+      }
     }
 
-    // Deduplicate
+    // Deduplicate and rank
     const seenUrls = new Set<string>();
-    allWebResults = allWebResults.filter((r) => { if (seenUrls.has(r.url)) return false; seenUrls.add(r.url); return true; });
+    const rankedResults = allWebResults
+      .filter((r) => {
+        if (seenUrls.has(r.url)) return false;
+        seenUrls.add(r.url);
+        return true;
+      })
+      .sort((a, b) => b.score - a.score);
 
-    // Optional API providers
-    const extraTasks: Promise<any>[] = [];
-    if (braveKey) extraTasks.push(fetchBrave(q, braveKey, focus));
-    if (serperKey) extraTasks.push(fetchSerper(q, serperKey, focus));
-    if (extraTasks.length > 0) {
-      const extraResults = await Promise.allSettled(extraTasks);
-      for (const r of extraResults) {
-        if (r.status === "fulfilled") allWebResults = [...(r.value as any[]), ...allWebResults];
-      }
-    }
-
-    // Score and rank sources
-    const scoredResults = allWebResults.map((r) => ({ ...r, ...scoreDomain(r.url) }));
-    scoredResults.sort((a, b) => b.score - a.score);
-
-    // Deduplicate again after merge
-    const finalUrls = new Set<string>();
-    const topResults = scoredResults.filter((r) => { if (finalUrls.has(r.url)) return false; finalUrls.add(r.url); return true; }).slice(0, 12);
-
-    // Scrape top 3 high-quality URLs for deeper content
-    const topToScrape = topResults.filter((r) => r.score >= 8).slice(0, 3);
-    const scraped: Array<{ url: string; fullText: string }> = [];
-    const scrapeResults = await Promise.allSettled(topToScrape.map((r) => scrapeUrl(r.url)));
-    scrapeResults.forEach((r, i) => {
-      if (r.status === "fulfilled" && r.value.length > 200) {
-        scraped.push({ url: topToScrape[i].url, fullText: r.value });
-      }
-    });
-
-    // Full Wikipedia content if available
+    // Phase 2: Full Wikipedia article
     let wikiFullText = "";
-    if (wiki?.title) {
+    if (wikiData?.title) {
       try {
-        wikiFullText = await fetchWikipediaFull(wiki.title);
+        wikiFullText = await fetchWikipediaFull(wikiData.title);
       } catch { /* skip */ }
     }
 
-    const allText = [
-      ddgData?.AbstractText || "",
-      wiki?.extract || "",
-      wikiFullText,
-      ...scraped.map((s) => s.fullText),
-      ...topResults.map((r) => r.snippet),
-    ].join(" ");
+    // Phase 3: Deep URL scraping — 2 at a time, 4 batches = up to 8 pages
+    // Naturally takes 30-90 seconds depending on network
+    const toScrape = rankedResults
+      .filter((r) => r.score >= 6)
+      .slice(0, 8)
+      .map((r) => ({ url: r.url, title: r.title }));
 
-    // Build featured answer
-    let featuredAnswer = "";
-    let featuredSource = "";
-    let featuredUrl = "";
+    const scraped = await scrapeInBatches(toScrape, 2, 1500);
 
-    if (ddgData?.Answer && ddgData.Answer.length > 5) {
-      featuredAnswer = ddgData.Answer;
-      featuredSource = "Direct Answer";
-    } else if (ddgData?.AbstractText && ddgData.AbstractText.length > 80) {
-      featuredAnswer = ddgData.AbstractText;
-      featuredSource = ddgData.AbstractSource || "DuckDuckGo";
-      featuredUrl = ddgData.AbstractURL || "";
-    }
-
-    if (!featuredAnswer && wiki?.extract) {
-      featuredAnswer = wiki.extract.length > 800 ? wiki.extract.slice(0, 800) + "..." : wiki.extract;
-      featuredSource = "Wikipedia";
-      featuredUrl = wiki.url;
-    }
-
-    // For deep search, append scraped content
-    if (scraped.length > 0) {
-      const extraFacts = scraped
-        .map((s) => {
-          const sentences = s.fullText.split(/[.!?]\s+/).filter((sent) => sent.length > 40 && sent.length < 300);
-          return sentences.slice(0, 3).join(". ");
-        })
-        .join("\n\n");
-      if (extraFacts) featuredAnswer = featuredAnswer + "\n\n" + extraFacts;
-    }
-
-    const sources = [
-      ...(wiki ? [{ index: 1, title: wiki.title + " — Wikipedia", url: wiki.url, snippet: wiki.extract?.slice(0, 250) || "", score: 9, type: "Reference" }] : []),
-      ...topResults.filter((r) => !r.url.includes("wikipedia.org")).slice(0, 8).map((r, i) => ({
-        index: (wiki ? 2 : 1) + i,
-        title: r.title,
-        url: r.url,
-        snippet: r.snippet,
-        score: r.score,
-        type: r.type,
-      })),
+    // Phase 4: Second-round targeted queries based on topic
+    const refinedQueries = [
+      `"${words.slice(0, 3).join(" ")}" site:britannica.com OR site:nature.com OR site:bbc.com`,
+      `${q} expert analysis`,
     ];
+    const refinedResults = await Promise.allSettled(refinedQueries.map((sq) => fetchDDGHtml(sq)));
 
-    const avgScore = sources.reduce((sum, s) => sum + s.score, 0) / (sources.length || 1);
-    const confidenceScore = Math.min(97, Math.round(avgScore * 9.7));
-    const timeline = extractTimeline(allText);
-    const followUpQuestions = generateFollowUps(q, questionType, ddgData?.RelatedTopics || []);
+    for (const r of refinedResults) {
+      if (r.status === "fulfilled") {
+        for (const item of r.value) {
+          if (!seenUrls.has(item.url)) {
+            seenUrls.add(item.url);
+            const cred = scoreDomain(item.url);
+            rankedResults.push({ ...item, ...cred });
+          }
+        }
+      }
+    }
+
+    // Scrape additional high-quality sources from refined search
+    const refinedToScrape = rankedResults
+      .filter((r) => r.score >= 8 && !scraped.find((s) => s.url === r.url))
+      .slice(0, 3)
+      .map((r) => ({ url: r.url, title: r.title }));
+
+    if (refinedToScrape.length > 0) {
+      const extraScraped = await scrapeInBatches(refinedToScrape, 3, 1000);
+      scraped.push(...extraScraped);
+    }
+
+    // Phase 5: Build comprehensive answer
+    const wikiText = wikiFullText || wikiData?.extract || "";
+    const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
+    const featuredAnswer = buildAnswer(q, questionType, scraped, wikiText, ddgAbstract, true);
+
+    const featuredSource = scraped.length > 0 ? "Multi-Source Deep Research" : wikiData ? "Wikipedia" : "DuckDuckGo";
+    const featuredUrl = scraped[0]?.url || wikiData?.url || "";
+
+    // Build comprehensive sources list
+    const sourcesSeenUrls = new Set<string>();
+    const sources: any[] = [];
+
+    if (wikiData) {
+      sourcesSeenUrls.add(wikiData.url);
+      sources.push({ index: 1, title: `${wikiData.title} — Wikipedia`, url: wikiData.url, snippet: (wikiFullText || wikiData.extract || "").slice(0, 300), score: 9, type: "Reference" });
+    }
+
+    for (const sc of scraped) {
+      if (!sourcesSeenUrls.has(sc.url)) {
+        sourcesSeenUrls.add(sc.url);
+        const cred = scoreDomain(sc.url);
+        sources.push({ index: sources.length + 1, title: sc.title, url: sc.url, snippet: sc.text.slice(0, 300), score: cred.score, type: cred.type });
+      }
+    }
+
+    for (const r of rankedResults.filter((r) => !sourcesSeenUrls.has(r.url)).slice(0, 5)) {
+      sourcesSeenUrls.add(r.url);
+      sources.push({ index: sources.length + 1, title: r.title, url: r.url, snippet: r.snippet, score: r.score, type: r.type });
+    }
+
+    sources.sort((a, b) => b.score - a.score);
+    sources.forEach((s, i) => { s.index = i + 1; });
+
+    const allText = [ddgAbstract, wikiText, ...scraped.map((s) => s.text)].join(" ");
+    const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
+    const confidenceScore = Math.min(97, Math.round(avgScore * 9.7 + (scraped.length * 2)));
 
     res.json({
       id: "res_deep_" + Date.now(),
@@ -531,12 +543,12 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
       featuredSource,
       featuredUrl,
       detailedAnswer: featuredAnswer,
-      sources: sources.slice(0, 10),
-      timeline,
+      sources: sources.slice(0, 12),
+      timeline: extractTimeline(allText),
       tables: [],
-      followUpQuestions,
+      followUpQuestions: generateFollowUps(q, questionType, ddgData?.RelatedTopics || []),
       confidenceScore,
-      routedEngine: "Deep Research (Multi-Source)",
+      routedEngine: `Deep Research (${scraped.length} pages · ${searchQueries.length} queries)`,
       contradictions: "",
       isDeepSearch: true,
       scraped: scraped.length,
@@ -547,7 +559,7 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Scrape a specific URL
+// Scrape a URL
 router.get("/scrape", async (req: Request, res: Response): Promise<void> => {
   const { url } = req.query as { url: string };
   if (!url) { res.status(400).json({ error: "URL required" }); return; }

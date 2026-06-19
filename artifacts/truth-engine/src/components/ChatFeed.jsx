@@ -1,7 +1,6 @@
 // src/components/ChatFeed.jsx
 import React, { useState, useEffect, useRef } from 'react';
 import { useEngine } from '../contexts/EngineContext';
-import { useAuth } from '../contexts/AuthContext';
 import {
   ArrowUp, Bookmark, BookmarkCheck, ExternalLink, ShieldAlert, Award,
   FileText, ChevronDown, ChevronUp, Menu, Sun, Moon, Trash2, Paperclip,
@@ -461,8 +460,6 @@ export default function ChatFeed({ sidebarOpen, setSidebarOpen }) {
     activeMessages, executeSearch, executeDeepSearch, startNewChat, loading,
     searchFocus, searchTimeframe, settings
   } = useEngine();
-  const { user } = useAuth();
-
   const [theme, setTheme] = useState(localStorage.getItem('te_theme') || 'dark');
   const feedRef = useRef(null);
 
