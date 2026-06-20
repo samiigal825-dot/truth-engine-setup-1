@@ -483,8 +483,8 @@ const ResultBlock = ({ message }) => {
 const WelcomeScreen = ({ onSearch, suggestions }) => {
   return (
     <div className="welcome-container">
-      <div className="welcome-logo-icon">
-        <Sparkles size={24} style={{ color: 'white' }} />
+      <div className="welcome-logo-icon" style={{ background: 'transparent', boxShadow: 'none', width: 'auto', height: 'auto' }}>
+        <img src="/logo.svg" alt="TruthEngine" style={{ width: 64, height: 64, objectFit: 'contain' }} />
       </div>
       <h1 className="welcome-title">Where should we search?</h1>
       <p className="welcome-sub">Real web search — no API key needed</p>
@@ -525,7 +525,7 @@ const InputArea = ({ onSearch }) => {
       {/* Mode Toggle + Input */}
       <div className="input-box-wrapper">
         {/* Fast / Deep toggle and Search Engine / Model dropdowns */}
-        <div style={{ maxWidth: 740, margin: '0 auto 8px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="input-options-bar">
           <button
             onClick={() => setDeepMode(false)}
             style={{
@@ -555,7 +555,7 @@ const InputArea = ({ onSearch }) => {
             <Zap size={12} /> Deep Research
           </button>
 
-          <span style={{ borderLeft: '1px solid var(--border-color)', height: 16, margin: '0 4px' }}></span>
+          <span className="option-separator"></span>
 
           {/* Search Engine Dropdown */}
           <select
@@ -629,7 +629,7 @@ const InputArea = ({ onSearch }) => {
 };
 
 // ─── Main ChatFeed ────────────────────────────────────────────────────────────
-export default function ChatFeed({ sidebarOpen, setSidebarOpen }) {
+export default function ChatFeed({ sidebarOpen, setSidebarOpen, romanUrdu, setRomanUrdu }) {
   const {
     activeMessages, executeSearch, executeDeepSearch, startNewChat, loading,
     searchFocus, searchTimeframe, settings, saveSettings, downloadChat

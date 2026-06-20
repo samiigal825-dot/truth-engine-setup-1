@@ -888,6 +888,30 @@ input:checked + .toggle-slider:before { transform: translateX(18px); }
   border-top: 1px solid var(--border-color); padding-top: 0.75rem; margin-top: 0.5rem;
 }
 
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(4px);
+  z-index: 35;
+}
+
+.input-options-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 740px;
+  margin: 0 auto 8px;
+  flex-wrap: wrap;
+}
+
+.option-separator {
+  border-left: 1px solid var(--border-color);
+  height: 16px;
+  margin: 0 4px;
+}
+
 /* ─── MOBILE RESPONSIVE ──────────────────────────────────────────────────── */
 @media (max-width: 768px) {
   body { overflow: hidden; }
@@ -907,7 +931,7 @@ input:checked + .toggle-slider:before { transform: translateX(18px); }
   .chat-area { padding-top: 0; }
 
   .chat-feed {
-    padding: 1rem 0.85rem 190px;
+    padding: 1rem 0.85rem 130px;
   }
 
   .chat-feed-container { gap: 1.5rem; }
@@ -924,16 +948,23 @@ input:checked + .toggle-slider:before { transform: translateX(18px); }
 
   .input-area { padding: 0.75rem 0.85rem 1rem; }
 
-  .focus-bar {
-    gap: 0.4rem; margin-bottom: 0.4rem;
-    flex-direction: column; align-items: flex-start;
+  .input-options-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 4px 0;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .input-options-bar::-webkit-scrollbar {
+    display: none;
   }
 
-  .focus-pills { width: 100%; gap: 0.25rem; }
-
-  .engine-info { width: 100%; gap: 0.35rem; }
-
-  .focus-label { font-size: 0.6rem; }
+  .option-separator {
+    display: none;
+  }
 
   .input-box { padding: 0.4rem 0.4rem 0.4rem 0.65rem; }
 
