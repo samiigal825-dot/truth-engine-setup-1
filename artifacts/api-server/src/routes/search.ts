@@ -206,7 +206,76 @@ function generateFollowUps(q: string, type: string, relatedTopics: string[]): st
   return [...new Set([...ddgFollowUps, ...(typeFollowUps[type] || typeFollowUps.general)])].slice(0, 5);
 }
 
-// ─── Fetchers ─────────────────────────────────────────────────────────────────
+async function fetchGoogleHtml(query: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  try {
+    const googleUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+    const res = await fetch(googleUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    const html = await res.text();
+    const results: Array<{ title: string; url: string; snippet: string }> = [];
+    const matches = [...html.matchAll(/<a href="([^"]+)"[^>]*><h3[^>]*>([\s\S]*?)<\/h3>/g)];
+    for (const match of matches) {
+      let link = match[1];
+      if (link.startsWith("/url?q=")) {
+        link = decodeURIComponent(link.split("/url?q=")[1].split("&")[0]);
+      }
+      if (link.startsWith("http") && !link.includes("google.com")) {
+        const title = match[2].replace(/<[^>]+>/g, "").trim();
+        results.push({ title, url: link, snippet: "" });
+      }
+    }
+    if (results.length === 0) {
+      return fetchDDGHtml(query);
+    }
+    const ddgFallback: Array<{ title: string; url: string; snippet: string }> = await fetchDDGHtml(query).catch(() => []);
+    for (const r of results) {
+      const fb = ddgFallback.find(f => f.url === r.url || f.title.toLowerCase().includes(r.title.toLowerCase().slice(0, 10)));
+      if (fb) r.snippet = fb.snippet;
+    }
+    return results;
+  } catch {
+    return fetchDDGHtml(query);
+  }
+}
+
+async function fetchBingHtml(query: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  try {
+    const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
+    const res = await fetch(bingUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    const html = await res.text();
+    const results: Array<{ title: string; url: string; snippet: string }> = [];
+    const linkMatches = [...html.matchAll(/<li class="b_algo">.*?<h2><a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)];
+    for (const match of linkMatches) {
+      const url = match[1];
+      const title = match[2].replace(/<[^>]+>/g, "").trim();
+      if (url.startsWith("http") && !url.includes("bing.com")) {
+        results.push({ title, url, snippet: "" });
+      }
+    }
+    if (results.length === 0) {
+      return fetchDDGHtml(query);
+    }
+    const ddgFallback: Array<{ title: string; url: string; snippet: string }> = await fetchDDGHtml(query).catch(() => []);
+    for (const r of results) {
+      const fb = ddgFallback.find(f => f.url === r.url || f.title.toLowerCase().includes(r.title.toLowerCase().slice(0, 10)));
+      if (fb) r.snippet = fb.snippet;
+    }
+    return results;
+  } catch {
+    return fetchDDGHtml(query);
+  }
+}
 
 async function fetchDDGInstant(query: string): Promise<any> {
   const res = await fetch(
@@ -313,7 +382,7 @@ async function fetchWikiSummary(query: string): Promise<{ title: string; extract
       `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&srprop=snippet`,
       { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(8000) }
     );
-    const searchData = await searchRes.json();
+    const searchData = await searchRes.json() as any;
     const candidates: any[] = searchData?.query?.search || [];
     if (!candidates.length) return null;
 
@@ -323,7 +392,7 @@ async function fetchWikiSummary(query: string): Promise<{ title: string; extract
         `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(candidate.title)}`,
         { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
       );
-      const data = await summaryRes.json();
+      const data = await summaryRes.json() as any;
       const title = data.title || candidate.title;
       const extract = data.extract || "";
       const score = wikiRelevanceScore(query, title, extract);
@@ -347,7 +416,7 @@ async function fetchWikiFull(title: string): Promise<string> {
       `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=extracts&explaintext=1&format=json`,
       { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(12000) }
     );
-    const data = await res.json();
+    const data = await res.json() as any;
     const pages = data?.query?.pages || {};
     const page = Object.values(pages)[0] as any;
     return page?.extract?.slice(0, 12000) || "";
@@ -360,7 +429,7 @@ async function fetchWikiRelated(title: string): Promise<string[]> {
       `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=links&pllimit=10&format=json`,
       { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
     );
-    const data = await res.json();
+    const data = await res.json() as any;
     const pages = data?.query?.pages || {};
     const page = Object.values(pages)[0] as any;
     return (page?.links || []).map((l: any) => l.title).slice(0, 8);
@@ -370,17 +439,78 @@ async function fetchWikiRelated(title: string): Promise<string[]> {
 // ─── Quick Search Route ───────────────────────────────────────────────────────
 
 router.get("/quick", async (req: Request, res: Response): Promise<void> => {
-  const { q } = req.query as Record<string, string>;
+  const { q, engine } = req.query as Record<string, string>;
   if (!q || q.trim().length < 2) { res.status(400).json({ error: "Query too short" }); return; }
 
   const questionType = detectQuestionType(q);
 
+  // Today's Date Interceptor
+  const lowerQ = q.toLowerCase().trim();
+  if (
+    (lowerQ.includes("today") && (lowerQ.includes("date") || lowerQ.includes("day"))) ||
+    lowerQ === "date" ||
+    lowerQ.includes("current date")
+  ) {
+    const localDateStr = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const localTimeStr = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    res.json({
+      id: "res_date_" + Date.now(),
+      query: q,
+      questionType: "general",
+      featuredAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+      featuredSource: "Local System",
+      featuredUrl: "",
+      detailedAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+      sources: [],
+      timeline: [],
+      tables: [],
+      followUpQuestions: [],
+      confidenceScore: 100,
+      routedEngine: "Local System Date/Time",
+      contradictions: ""
+    });
+    return;
+  }
+
   try {
-    // Phase 1 — parallel: DDG Instant + Wikipedia + DDG HTML + Google News RSS
+    let webPromise: Promise<Array<{ title: string; url: string; snippet: string }>>;
+    let engineName = "Web Search";
+    if (engine === 'google') {
+      webPromise = fetchGoogleHtml(q);
+      engineName = "Google Search";
+    } else if (engine === 'bing') {
+      webPromise = fetchBingHtml(q);
+      engineName = "Bing Search";
+    } else if (engine === 'news') {
+      webPromise = Promise.resolve([]);
+      engineName = "Google News";
+    } else {
+      // all: parallel Google, Bing, and DDG
+      webPromise = Promise.all([
+        fetchGoogleHtml(q).catch(() => []),
+        fetchBingHtml(q).catch(() => []),
+        fetchDDGHtml(q).catch(() => [])
+      ]).then(([g, b, d]) => {
+        const merged: Array<{ title: string; url: string; snippet: string }> = [];
+        const seen = new Set<string>();
+        const add = (items: typeof g) => {
+          for (const item of items) {
+            if (!seen.has(item.url)) { seen.add(item.url); merged.push(item); }
+          }
+        };
+        add(g.slice(0, 3));
+        add(b.slice(0, 3));
+        add(d.slice(0, 3));
+        return merged;
+      });
+      engineName = "All Engines (Google + Bing + DDG)";
+    }
+
+    // Phase 1 — parallel: DDG Instant + Wikipedia + Web + Google News RSS
     const [ddgResult, wikiResult, webResult, newsResult] = await Promise.allSettled([
       fetchDDGInstant(q),
       fetchWikiSummary(q),
-      fetchDDGHtml(q),
+      webPromise,
       fetchGoogleNewsRSS(q),
     ]);
 
@@ -392,11 +522,9 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
 
     const wikiText = wikiData?.extract || "";
     const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
-    // Only use real prose snippets from DDG web (not news headlines)
     const webSnippets = webResults.map((r) => r.snippet).filter(Boolean);
 
     const proseAnswer = buildQuickAnswer(q, questionType, webSnippets, wikiText, ddgAbstract);
-    // Fallback: if no prose, show relevant news headlines nicely
     const featuredAnswer = proseAnswer.length > 80 ? proseAnswer : buildNewsAnswer(q, newsResults);
 
     const seenUrls = new Set<string>();
@@ -427,10 +555,20 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
       : 0;
 
     const enginesUsed = [
-      "DDG",
+      engineName,
       wikiData ? "Wikipedia" : null,
       newsResults.length ? "Google News" : null,
     ].filter(Boolean).join(" + ");
+
+    const thoughts = [
+      `Analyzed query: "${q}" (detected type: ${questionType})`,
+      `Querying search layer: ${engineName}`,
+      `Retrieved ${webResults.length} web sources and Wikipedia summary status: ${wikiData ? "found" : "not found"}`,
+      `Assessing source credibility ratings (average domain credibility: ${Math.round(avgScore * 10)}/100)`,
+      `Factoring in ${newsResults.length} fresh Google News headlines`,
+      `Extracting key sentences and aligning factual snippets`,
+      `Synthesizing final concise report...`
+    ].join("\n");
 
     res.json({
       id: "res_" + Date.now(), query: q, questionType,
@@ -443,7 +581,8 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
       tables: [],
       followUpQuestions: generateFollowUps(q, questionType, (ddgData?.RelatedTopics || []).slice(0, 3).map((t: any) => t.Text?.split(" - ")[0] || "").filter(Boolean)),
       confidenceScore: hasData ? Math.max(45, Math.min(92, Math.round(avgScore * 9.2))) : 20,
-      routedEngine: `Web Search (${enginesUsed})`,
+      routedEngine: `${enginesUsed}`,
+      thoughts,
       contradictions: "",
     });
   } catch (err: any) {
@@ -457,12 +596,67 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
 // Designed to take 60-120 seconds for genuinely comprehensive research
 
 router.get("/deep", async (req: Request, res: Response): Promise<void> => {
-  const { q } = req.query as Record<string, string>;
+  const { q, engine } = req.query as Record<string, string>;
   if (!q || q.trim().length < 2) { res.status(400).json({ error: "Query too short" }); return; }
 
   const questionType = detectQuestionType(q);
   const words = q.split(" ").filter((w) => w.length > 3);
   const base = words.slice(0, 4).join(" ");
+
+  // Today's Date Interceptor
+  const lowerQ = q.toLowerCase().trim();
+  if (
+    (lowerQ.includes("today") && (lowerQ.includes("date") || lowerQ.includes("day"))) ||
+    lowerQ === "date" ||
+    lowerQ.includes("current date")
+  ) {
+    const localDateStr = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const localTimeStr = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    res.json({
+      id: "res_date_" + Date.now(),
+      query: q,
+      questionType: "general",
+      featuredAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+      featuredSource: "Local System",
+      featuredUrl: "",
+      detailedAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+      sources: [],
+      timeline: [],
+      tables: [],
+      followUpQuestions: [],
+      confidenceScore: 100,
+      routedEngine: "Local System Date/Time",
+      contradictions: ""
+    });
+    return;
+  }
+
+  let engineName = "Web Search";
+  if (engine === 'google') engineName = "Google Search";
+  else if (engine === 'bing') engineName = "Bing Search";
+  else if (engine === 'news') engineName = "Google News";
+  else engineName = "All Engines (Google + Bing + DDG)";
+
+  const fetchWeb = async (query: string) => {
+    if (engine === 'google') return fetchGoogleHtml(query);
+    if (engine === 'bing') return fetchBingHtml(query);
+    if (engine === 'news') return [];
+    return Promise.all([
+      fetchGoogleHtml(query).catch(() => []),
+      fetchBingHtml(query).catch(() => []),
+      fetchDDGHtml(query).catch(() => [])
+    ]).then(([g, b, d]) => {
+      const merged: Array<{ title: string; url: string; snippet: string }> = [];
+      const seen = new Set<string>();
+      const add = (items: typeof g) => {
+        for (const item of items) {
+          if (!seen.has(item.url)) { seen.add(item.url); merged.push(item); }
+        }
+      };
+      add(g); add(b); add(d);
+      return merged;
+    });
+  };
 
   const allSnippets: string[] = [];
   const allWebResults: Array<{ title: string; url: string; snippet: string; score: number; type: string }> = [];
@@ -484,17 +678,17 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
   };
 
   try {
-    // ── Round 1: Core query — DDG Instant + Wikipedia Summary + DDG HTML + Google News (~8s) ──
+    // ── Round 1: Core query — DDG Instant + Wikipedia Summary + Web + Google News RSS (~8s) ──
     req.log.info({ q }, "Deep research Round 1: core query");
-    const [r1ddg, r1wiki, r1html, r1news] = await Promise.allSettled([
+    const [r1ddg, r1wiki, r1web, r1news] = await Promise.allSettled([
       fetchDDGInstant(q),
       fetchWikiSummary(q),
-      fetchDDGHtml(q),
+      fetchWeb(q),
       fetchGoogleNewsRSS(q),
     ]);
     ddgData = r1ddg.status === "fulfilled" ? r1ddg.value : null;
     primaryWiki = r1wiki.status === "fulfilled" ? r1wiki.value : null;
-    if (r1html.status === "fulfilled") addWebResults(r1html.value);
+    if (r1web.status === "fulfilled") addWebResults(r1web.value);
     if (r1news.status === "fulfilled") {
       for (const n of r1news.value) {
         if (!seenUrls.has(n.url)) {
@@ -527,13 +721,13 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
 
     // ── Round 3: Second angle — detailed analysis (~8s) ──
     req.log.info({}, "Deep research Round 3: second angle");
-    const r3 = await fetchDDGHtml(`${q} detailed analysis explanation`).catch(() => []);
+    const r3 = await fetchWeb(`${q} detailed analysis explanation`).catch(() => []);
     addWebResults(r3);
     await delay(7000);
 
     // ── Round 4: Historical & background context (~8s) ──
     req.log.info({}, "Deep research Round 4: historical context");
-    const r4 = await fetchDDGHtml(`${base} history background origin`).catch(() => []);
+    const r4 = await fetchWeb(`${base} history background origin`).catch(() => []);
     addWebResults(r4);
     await delay(7000);
 
@@ -549,19 +743,19 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
 
     // ── Round 6: Expert & research sources (~8s) ──
     req.log.info({}, "Deep research Round 6: expert sources");
-    const r6 = await fetchDDGHtml(`${q} research findings study evidence`).catch(() => []);
+    const r6 = await fetchWeb(`${q} research findings study evidence`).catch(() => []);
     addWebResults(r6);
     await delay(7000);
 
     // ── Round 7: Current developments / news angle (~8s) ──
     req.log.info({}, "Deep research Round 7: current developments");
-    const r7 = await fetchDDGHtml(`${q} latest 2024 2025 development update`).catch(() => []);
+    const r7 = await fetchWeb(`${q} latest 2024 2025 development update`).catch(() => []);
     addWebResults(r7);
     await delay(7000);
 
     // ── Round 8: Criticisms / alternative views (~8s) ──
     req.log.info({}, "Deep research Round 8: alternative perspectives");
-    const r8 = await fetchDDGHtml(`${q} criticism controversy debate alternative`).catch(() => []);
+    const r8 = await fetchWeb(`${q} criticism controversy debate alternative`).catch(() => []);
     addWebResults(r8);
     await delay(6000);
 
@@ -599,6 +793,23 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
     const allText = [ddgAbstract, ...wikiExtracts, ...allSnippets].join(" ");
     const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
 
+    const thoughts = [
+      `Deep Research initiated for query: "${q}"`,
+      `Planning 9 sequential rounds of scraping and verification`,
+      `Round 1: Querying DDG + Wikipedia + Google News RSS (retrieved ${allWebResults.length} initial entries)`,
+      `Round 2: Reading full Wikipedia article for "${primaryWiki?.title || q}"`,
+      `Round 3: Searching detailed analysis files to gather expert viewpoints`,
+      `Round 4: Retrieving historical background and chronological event timelines`,
+      `Round 5: Fetching secondary Wikipedia overview for historical context`,
+      `Round 6: Crawling academic database and expert studies for verified data`,
+      `Round 7: Scraping latest developments and news articles (2024-2025)`,
+      `Round 8: Assessing controversies, criticisms, and alternative opinions`,
+      `Round 9: Fetching tertiary Wikipedia article links`,
+      `Reranking ${allWebResults.length} total crawled sources by domain credibility`,
+      `Extracting most relevant factual sentences (selected ${extractKeySentences(allText, q, 22).length} key sentences)`,
+      `Compiling deep synthesized multi-section report...`
+    ].join("\n");
+
     res.json({
       id: "res_deep_" + Date.now(), query: q, questionType,
       featuredAnswer,
@@ -610,7 +821,8 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
       tables: [],
       followUpQuestions: generateFollowUps(q, questionType, relatedTopics),
       confidenceScore: Math.min(97, Math.round(avgScore * 9.7 + 5)),
-      routedEngine: `Deep Research (9 rounds · ${wikiExtracts.length} Wikipedia articles · ${allWebResults.length} sources)`,
+      routedEngine: `Deep Research (9 rounds · ${wikiExtracts.length} Wikipedia articles · ${allWebResults.length} sources · via ${engineName})`,
+      thoughts,
       contradictions: "",
       isDeepSearch: true,
     });

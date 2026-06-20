@@ -7,6 +7,10 @@ const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, '') || '';
 
 export const EngineProvider = ({ children }) => {
   const [settings, setSettings] = useState({
+    theme: localStorage.getItem('te_theme') || 'light',
+    language: localStorage.getItem('te_language') || 'en',
+    safeSearch: localStorage.getItem('te_safe_search') !== 'false', // default true
+    anonymousMode: localStorage.getItem('te_anonymous_mode') === 'true', // default false
     llmProvider: localStorage.getItem('te_llm_provider') || 'search',
     geminiKey: localStorage.getItem('te_gemini_key') || import.meta.env.VITE_GEMINI_API_KEY || '',
     geminiModel: localStorage.getItem('te_gemini_model') || 'gemini-1.5-flash',
@@ -19,9 +23,13 @@ export const EngineProvider = ({ children }) => {
     serperKey: localStorage.getItem('te_serper_key') || import.meta.env.VITE_SERPER_API_KEY || '',
     googleKey: localStorage.getItem('te_google_key') || '',
     googleCx: localStorage.getItem('te_google_cx') || '',
+    bingKey: localStorage.getItem('te_bing_key') || '',
     activeSearchEngines: JSON.parse(localStorage.getItem('te_active_search_engines') || '["duckduckgo","wikipedia"]'),
+    scrapingMethod: localStorage.getItem('te_scraping_method') || 'readability',
     synthesisMode: localStorage.getItem('te_synthesis_mode') || 'search',
     dailyLimit: parseInt(localStorage.getItem('te_daily_limit') || '50'),
+    searchEngine: localStorage.getItem('te_search_engine') || 'all',
+    summarizerType: localStorage.getItem('te_summarizer_type') || 'api',
   });
 
   const [history, setHistory] = useState([]);
@@ -35,6 +43,17 @@ export const EngineProvider = ({ children }) => {
   const [activeMessages, setActiveMessages] = useState([]);
   const [searchFocus, setSearchFocus] = useState('all');
   const [searchTimeframe, setSearchTimeframe] = useState('anytime');
+
+  // Reactively apply theme class to HTML element
+  useEffect(() => {
+    if (settings.theme === 'dark') {
+      document.documentElement.classList.add('dark');
+      document.documentElement.classList.remove('light');
+    } else {
+      document.documentElement.classList.add('light');
+      document.documentElement.classList.remove('dark');
+    }
+  }, [settings.theme]);
 
   useEffect(() => {
     const stored = localStorage.getItem('te_history');
@@ -68,6 +87,10 @@ export const EngineProvider = ({ children }) => {
     const updated = { ...settings, ...newSettings };
     setSettings(updated);
     const toStore = {
+      te_theme: updated.theme,
+      te_language: updated.language,
+      te_safe_search: updated.safeSearch.toString(),
+      te_anonymous_mode: updated.anonymousMode.toString(),
       te_llm_provider: updated.llmProvider,
       te_gemini_key: updated.geminiKey,
       te_gemini_model: updated.geminiModel,
@@ -80,10 +103,18 @@ export const EngineProvider = ({ children }) => {
       te_serper_key: updated.serperKey,
       te_google_key: updated.googleKey,
       te_google_cx: updated.googleCx,
+      te_bing_key: updated.bingKey,
+      te_scraping_method: updated.scrapingMethod,
       te_synthesis_mode: updated.synthesisMode,
       te_daily_limit: updated.dailyLimit.toString(),
+      te_search_engine: updated.searchEngine,
+      te_summarizer_type: updated.summarizerType,
     };
-    Object.entries(toStore).forEach(([k, v]) => localStorage.setItem(k, v));
+    Object.entries(toStore).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) {
+        localStorage.setItem(k, v);
+      }
+    });
     localStorage.setItem('te_active_search_engines', JSON.stringify(updated.activeSearchEngines));
   };
 
@@ -156,6 +187,15 @@ export const EngineProvider = ({ children }) => {
       if (!sanitized) return null;
       const result = new Function(`return (${sanitized})`)();
       if (typeof result !== 'number' || !isFinite(result)) return null;
+
+      const thoughts = [
+        `Intercepting mathematical query: "${query}"`,
+        `Sanitizing expression: removing potentially unsafe alphabetic tokens`,
+        `Evaluating mathematical expression locally: ${sanitized}`,
+        `Result calculated: ${result}`,
+        `Bypassing network search - calculated locally on device.`
+      ].join("\n");
+
       return {
         id: 'res_calc_' + Date.now(),
         query,
@@ -170,9 +210,23 @@ export const EngineProvider = ({ children }) => {
         followUpQuestions: [`What is ${result} squared?`, `Convert ${result} to binary`, `Factors of ${Math.round(result)}`],
         confidenceScore: 100,
         routedEngine: 'Local Calculator',
+        thoughts,
         contradictions: '',
       };
     } catch { return null; }
+  };
+
+  // Helper to fetch Chrome's AI Summarizer API
+  const getSummarizer = async () => {
+    if (typeof window !== 'undefined') {
+      if ('Summarizer' in window) {
+        return window.Summarizer;
+      }
+      if ('ai' in window && 'summarizer' in window.ai) {
+        return window.ai.summarizer;
+      }
+    }
+    return null;
   };
 
   // ─── Execute Search ───────────────────────────────────────────────────────
@@ -184,6 +238,63 @@ export const EngineProvider = ({ children }) => {
     }
 
     setLoading(true);
+
+    // Today's Date Interceptor (Client-Side)
+    const lowerQ = query.toLowerCase().trim();
+    if (
+      (lowerQ.includes('today') && (lowerQ.includes('date') || lowerQ.includes('day'))) ||
+      lowerQ === 'date' ||
+      lowerQ.includes('current date')
+    ) {
+      const localDateStr = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+      const localTimeStr = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+      const thoughts = [
+        `Intercepting date query: "${query}"`,
+        `Retrieving client local date and time`,
+        `Formatting local date: ${localDateStr}`,
+        `Formatting local time: ${localTimeStr}`,
+        `Bypassing network search - local system date/time resolved instantly.`
+      ].join("\n");
+
+      const dateResult = {
+        id: 'res_date_' + Date.now(),
+        query,
+        questionType: 'general',
+        featuredAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+        featuredSource: 'Local System',
+        featuredUrl: '',
+        detailedAnswer: `Today's date is **${localDateStr}** and the local time is **${localTimeStr}**.`,
+        sources: [],
+        timeline: [],
+        tables: [],
+        followUpQuestions: [],
+        confidenceScore: 100,
+        routedEngine: 'Local System Date/Time',
+        thoughts,
+        contradictions: '',
+      };
+      
+      const sessId = activeSessionId || ('sess_' + Date.now());
+      const isNewSess = !activeSessionId;
+      const userMsg = { id: 'msg_user_' + Date.now(), role: 'user', content: query };
+      
+      let msgs = [];
+      if (isNewSess) {
+        msgs = [userMsg, { id: dateResult.id, role: 'assistant', results: dateResult }];
+        setActiveMessages(msgs);
+        setActiveSessionId(sessId);
+      } else {
+        setActiveMessages(prev => {
+          msgs = [...prev, userMsg, { id: dateResult.id, role: 'assistant', results: dateResult }];
+          return msgs;
+        });
+      }
+      
+      await _deliver(dateResult, query, sessId, isNewSess, msgs, 'msg_asst_loading');
+      setLoading(false);
+      return;
+    }
 
     // Check cache first (quick search only)
     if (!isDeep) {
@@ -262,6 +373,7 @@ export const EngineProvider = ({ children }) => {
       focus: searchFocus,
       timeframe: searchTimeframe,
       engines,
+      engine: settings.searchEngine || 'all',
       ...(settings.braveKey ? { braveKey: settings.braveKey } : {}),
       ...(settings.serperKey ? { serperKey: settings.serperKey } : {}),
     });
@@ -301,6 +413,34 @@ export const EngineProvider = ({ children }) => {
         throw new Error(errData.message || `HTTP ${res.status}`);
       }
       const data = await res.json();
+
+      // Handle local client-side summarization with Chrome AI (Gemini Nano) if enabled
+      if (settings.summarizerType === 'local') {
+        try {
+          const api = await getSummarizer();
+          if (api) {
+            const options = { type: 'key-points', format: 'markdown', length: 'medium' };
+            const availability = await api.availability(options);
+            if (availability === 'available' || availability === 'readily') {
+              const combinedText = (data.sources || []).map(s => `Title: ${s.title}\nSource: ${s.url}\nContent: ${s.snippet}`).filter(Boolean).join("\n\n");
+              if (combinedText.trim()) {
+                setStatusText("Summarizing locally with Gemini Nano...");
+                const summarizer = await api.create(options);
+                const summary = await summarizer.summarize(combinedText);
+                data.featuredAnswer = summary;
+                data.detailedAnswer = summary;
+                data.routedEngine = `Chrome AI local summary (via ${data.routedEngine})`;
+              }
+            } else {
+              console.warn("Chrome AI Summarizer not available (status: " + availability + "). Using API summary.");
+            }
+          } else {
+            console.warn("Chrome AI Summarizer not supported in this browser. Using API summary.");
+          }
+        } catch (e) {
+          console.error("Local summarization failed: ", e);
+        }
+      }
 
       if (traceTimer) clearInterval(traceTimer);
 
@@ -386,6 +526,146 @@ export const EngineProvider = ({ children }) => {
 
   const executeDeepSearch = (query) => executeSearch(query, true);
 
+  const downloadChat = async (format) => {
+    if (!activeMessages || activeMessages.length === 0) return;
+
+    if (format === 'csv') {
+      let csv = "Role,Content\n";
+      activeMessages.forEach(m => {
+        const role = m.role === 'user' ? 'User' : 'TruthEngine';
+        const content = m.role === 'user' ? m.content : m.results?.detailedAnswer || '';
+        csv += `"${role}","${content.replace(/"/g, '""')}"\n`;
+      });
+      const blob = new Blob(["\ufeff" + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", `chat_export_${Date.now()}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } else if (format === 'excel') {
+      let html = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+        <head><meta charset="utf-8"/><style>td { border: 0.5pt solid #c0c0c0; padding: 5px; } th { background-color: #f2f2f2; font-weight: bold; }</style></head>
+        <body>
+        <table>
+          <tr><th>Role</th><th>Content</th></tr>
+      `;
+      activeMessages.forEach(m => {
+        const role = m.role === 'user' ? 'User' : 'TruthEngine';
+        const content = m.role === 'user' ? m.content : m.results?.detailedAnswer || '';
+        const formattedContent = content.replace(/\n/g, '<br/>');
+        html += `<tr><td valign="top"><b>${role}</b></td><td>${formattedContent}</td></tr>`;
+      });
+      html += `</table></body></html>`;
+      const blob = new Blob([html], { type: 'application/vnd.ms-excel' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", `chat_export_${Date.now()}.xls`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } else if (format === 'pdf') {
+      const printWindow = window.open('', '_blank');
+      if (printWindow) {
+        printWindow.document.write(`
+          <html>
+          <head>
+            <title>TruthEngine Chat Export</title>
+            <style>
+              body { font-family: 'Inter', sans-serif; padding: 40px; color: #18181b; }
+              .header { display: flex; align-items: center; border-bottom: 2px solid #e4e4e7; padding-bottom: 20px; margin-bottom: 30px; }
+              .logo { font-size: 24px; font-weight: bold; color: #4f46e5; display: flex; align-items: center; gap: 8px; }
+              .meta { margin-left: auto; font-size: 14px; color: #71717a; }
+              .message { margin-bottom: 24px; page-break-inside: avoid; }
+              .role { font-weight: bold; font-size: 14px; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+              .role.user { color: #4f46e5; }
+              .role.assistant { color: #10b981; }
+              .content { font-size: 16px; line-height: 1.6; white-space: pre-wrap; }
+            </style>
+          </head>
+          <body>
+            <div class="header">
+              <div class="logo">
+                <img src="/logo.png" style="width: 24px; height: 24px; object-fit: contain; border-radius: 4px;" />
+                TruthEngine
+              </div>
+              <div class="meta">Exported on ${new Date().toLocaleDateString()}</div>
+            </div>
+            <div class="chat-log">
+              \${activeMessages.map(m => \`
+                <div class="message">
+                  <div class="role \${m.role}">\${m.role === 'user' ? 'User' : 'TruthEngine'}</div>
+                  <div class="content">\${m.role === 'user' ? m.content : m.results?.detailedAnswer || ''}</div>
+                </div>
+              \`).join('')}
+            </div>
+            <script>
+              window.onload = function() {
+                window.print();
+                setTimeout(function() { window.close(); }, 500);
+              };
+            </script>
+          </body>
+          </html>
+        `);
+        printWindow.document.close();
+      }
+    } else if (format === 'zip') {
+      try {
+        const JSZip = (await import('jszip')).default;
+        const zip = new JSZip();
+
+        let textLog = `TRUTHENGINE CHAT EXPORT\nExported on: ${new Date().toLocaleString()}\n\n`;
+        activeMessages.forEach(m => {
+          textLog += `[${m.role === 'user' ? 'USER' : 'TRUTHENGINE'}]\n${m.role === 'user' ? m.content : m.results?.detailedAnswer || ''}\n\n`;
+        });
+        zip.file("chat_history.txt", textLog);
+
+        let csvLog = "Role,Content\n";
+        activeMessages.forEach(m => {
+          const role = m.role === 'user' ? 'User' : 'TruthEngine';
+          const content = m.role === 'user' ? m.content : m.results?.detailedAnswer || '';
+          csvLog += `"${role}","${content.replace(/"/g, '""')}"\n`;
+        });
+        zip.file("chat_history.csv", "\ufeff" + csvLog);
+
+        let htmlLog = `
+          <html>
+          <head>
+            <title>TruthEngine Chat Export</title>
+            <style>body { font-family: sans-serif; padding: 20px; line-height: 1.5; }</style>
+          </head>
+          <body>
+            <h2>TruthEngine Conversation Log</h2>
+            \${activeMessages.map(m => \`
+              <div style="margin-bottom: 20px;">
+                <b style="color: \${m.role === 'user' ? 'blue' : 'green'}">\${m.role === 'user' ? 'User' : 'TruthEngine'}</b>:
+                <div style="white-space: pre-wrap;">\${m.role === 'user' ? m.content : m.results?.detailedAnswer || ''}</div>
+              </div>
+            \`).join('')}
+          </body>
+          </html>
+        `;
+        zip.file("chat_history.html", htmlLog);
+
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(zipBlob);
+        const link = document.createElement("a");
+        link.setAttribute("href", url);
+        link.setAttribute("download", `chat_export_\${Date.now()}.zip`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } catch (err) {
+        console.error("ZIP Generation failed: ", err);
+        alert("Failed to generate ZIP file.");
+      }
+    }
+  };
+
   return (
     <EngineContext.Provider value={{
       settings, saveSettings,
@@ -396,7 +676,7 @@ export const EngineProvider = ({ children }) => {
       searchTimeframe, setSearchTimeframe,
       executeSearch, executeDeepSearch,
       selectSession, deleteSession, renameSession, togglePinSession,
-      toggleSaveResult, clearHistory, startNewChat,
+      toggleSaveResult, clearHistory, startNewChat, downloadChat,
     }}>
       {children}
     </EngineContext.Provider>

@@ -107,6 +107,64 @@ const CopyBtn = ({ text, small }) => {
   );
 };
 
+// ─── Thinking / Thoughts Block (DeepSeek / o1 style) ─────────────────────────
+const ThinkingBlock = ({ thoughts }) => {
+  const [open, setOpen] = useState(false);
+  if (!thoughts) return null;
+
+  return (
+    <div style={{
+      marginBottom: '1rem',
+      borderRadius: 'var(--radius-lg)',
+      border: '1px solid var(--border-color)',
+      background: 'var(--bg-card)',
+      overflow: 'hidden',
+      boxShadow: 'var(--shadow-sm)'
+    }}>
+      <button
+        onClick={() => setOpen(!open)}
+        style={{
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0.65rem 1rem',
+          background: 'var(--bg-input)',
+          border: 'none',
+          cursor: 'pointer',
+          color: 'var(--text-secondary)',
+          fontSize: '0.78rem',
+          fontWeight: 700,
+          fontFamily: 'var(--font-sans)',
+          outline: 'none'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+          <span>{open ? 'Hide Thinking Process' : 'Show Thinking Process'}</span>
+        </div>
+        {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
+      {open && (
+        <div style={{
+          padding: '1rem',
+          borderTop: '1px solid var(--border-color)',
+          fontSize: '0.78rem',
+          lineHeight: '1.65',
+          fontFamily: 'var(--font-mono)',
+          color: 'var(--text-secondary)',
+          whiteSpace: 'pre-wrap',
+          maxHeight: '200px',
+          overflowY: 'auto',
+          textAlign: 'left'
+        }}>
+          {thoughts}
+        </div>
+      )}
+    </div>
+  );
+};
+
 // ─── Featured Answer (Google AI Overview style) ──────────────────────────────
 const FeaturedAnswer = ({ result }) => {
   const [expanded, setExpanded] = useState(false);
@@ -340,6 +398,7 @@ const ResultBlock = ({ message }) => {
 
   return (
     <div className="result-block">
+      {result.thoughts && <ThinkingBlock thoughts={result.thoughts} />}
       {/* Featured Answer — always visible */}
       <FeaturedAnswer result={result} />
 
@@ -443,7 +502,7 @@ const WelcomeScreen = ({ onSearch, suggestions }) => {
 
 // ─── Input Area ───────────────────────────────────────────────────────────────
 const InputArea = ({ onSearch }) => {
-  const { settings, dailyUsage } = useEngine();
+  const { settings, dailyUsage, saveSettings } = useEngine();
   const [query, setQuery] = useState('');
   const [deepMode, setDeepMode] = useState(false);
   const textRef = useRef(null);
@@ -465,8 +524,8 @@ const InputArea = ({ onSearch }) => {
     <div className="input-area">
       {/* Mode Toggle + Input */}
       <div className="input-box-wrapper">
-        {/* Fast / Deep toggle inside wrapper, above box */}
-        <div style={{ maxWidth: 740, margin: '0 auto 8px', display: 'flex', gap: 6 }}>
+        {/* Fast / Deep toggle and Search Engine / Model dropdowns */}
+        <div style={{ maxWidth: 740, margin: '0 auto 8px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             onClick={() => setDeepMode(false)}
             style={{
@@ -476,7 +535,7 @@ const InputArea = ({ onSearch }) => {
               fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
               background: !deepMode ? 'var(--accent-light)' : 'transparent',
               borderColor: !deepMode ? 'var(--accent)' : 'var(--border-color)',
-              color: !deepMode ? 'var(--accent)' : 'var(--text-muted)',
+              color: !deepMode ? 'var(--accent)' : 'var(--text-secondary)',
             }}
           >
             <Search size={12} /> Fast
@@ -490,11 +549,47 @@ const InputArea = ({ onSearch }) => {
               fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
               background: deepMode ? 'var(--accent-light)' : 'transparent',
               borderColor: deepMode ? 'var(--accent)' : 'var(--border-color)',
-              color: deepMode ? 'var(--accent)' : 'var(--text-muted)',
+              color: deepMode ? 'var(--accent)' : 'var(--text-secondary)',
             }}
           >
             <Zap size={12} /> Deep Research
           </button>
+
+          <span style={{ borderLeft: '1px solid var(--border-color)', height: 16, margin: '0 4px' }}></span>
+
+          {/* Search Engine Dropdown */}
+          <select
+            value={settings.searchEngine || 'all'}
+            onChange={e => saveSettings({ searchEngine: e.target.value })}
+            style={{
+              padding: '4px 8px', borderRadius: 20, border: '1px solid var(--border-color)',
+              fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer',
+              fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
+              background: 'var(--bg-card)', color: 'var(--text-primary)',
+              outline: 'none',
+            }}
+          >
+            <option value="all">🌐 All Search Engines</option>
+            <option value="google">🔍 Google Search</option>
+            <option value="bing">🔎 Bing Search</option>
+            <option value="news">📰 Google News</option>
+          </select>
+
+          {/* Summarizer Dropdown */}
+          <select
+            value={settings.summarizerType || 'api'}
+            onChange={e => saveSettings({ summarizerType: e.target.value })}
+            style={{
+              padding: '4px 8px', borderRadius: 20, border: '1px solid var(--border-color)',
+              fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer',
+              fontFamily: 'var(--font-sans)', transition: 'all 0.15s',
+              background: 'var(--bg-card)', color: 'var(--text-primary)',
+              outline: 'none',
+            }}
+          >
+            <option value="api">🤖 Cloud AI Summarizer</option>
+            <option value="local">💻 Chrome AI (Gemini Nano)</option>
+          </select>
         </div>
 
         <div className="input-box">
@@ -537,15 +632,10 @@ const InputArea = ({ onSearch }) => {
 export default function ChatFeed({ sidebarOpen, setSidebarOpen }) {
   const {
     activeMessages, executeSearch, executeDeepSearch, startNewChat, loading,
-    searchFocus, searchTimeframe, settings
+    searchFocus, searchTimeframe, settings, saveSettings, downloadChat
   } = useEngine();
-  const [theme, setTheme] = useState(localStorage.getItem('te_theme') || 'dark');
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const feedRef = useRef(null);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('light', theme === 'light');
-    localStorage.setItem('te_theme', theme);
-  }, [theme]);
 
   useEffect(() => {
     if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
@@ -573,22 +663,110 @@ export default function ChatFeed({ sidebarOpen, setSidebarOpen }) {
           <Menu size={18} />
         </button>
         <div className="mobile-logo">
-          <Sparkles size={15} style={{ color: 'var(--accent)' }} />
-          <span>TruthEngine</span>
+          <img src="/logo.png" alt="Logo" style={{ width: 18, height: 18, objectFit: 'contain', borderRadius: 2 }} />
+          <span style={{ marginLeft: 6 }}>TruthEngine</span>
         </div>
-        <button className="icon-btn" onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}>
-          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+        <button className="icon-btn" onClick={() => saveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}>
+          {settings.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
       </div>
 
-      {/* Desktop theme toggle */}
-      <button
-        className="theme-toggle-desktop"
-        onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
-        title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-      >
-        {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-      </button>
+      {/* Desktop Top Actions */}
+      <div className="top-actions-container" style={{ position: 'absolute', top: 16, right: 24, display: 'flex', gap: 8, alignItems: 'center', zIndex: 50 }}>
+        {/* Export Button Menu (only visible when not empty) */}
+        {!isEmpty && (
+          <div className="export-menu-container" style={{ position: 'relative' }}>
+            <button
+              className="action-btn"
+              onClick={() => setShowExportMenu(!showExportMenu)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6,
+                padding: '6px 12px', borderRadius: 20, border: '1px solid var(--border-color)',
+                fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer',
+                background: 'var(--bg-card)', color: 'var(--text-primary)',
+                outline: 'none', transition: 'all 0.15s'
+              }}
+            >
+              <FileText size={14} /> Export <ChevronDown size={12} />
+            </button>
+            
+            {showExportMenu && (
+              <div
+                className="export-dropdown"
+                style={{
+                  position: 'absolute', top: '100%', right: 0, marginTop: 6,
+                  background: 'var(--bg-card)', border: '1px solid var(--border-color)',
+                  borderRadius: 'var(--radius-md)', padding: 6, width: 140,
+                  boxShadow: 'var(--shadow-md)', display: 'flex', flexDirection: 'column', gap: 4,
+                  zIndex: 100
+                }}
+              >
+                <button
+                  onClick={() => { downloadChat('pdf'); setShowExportMenu(false); }}
+                  style={{
+                    background: 'none', border: 'none', color: 'var(--text-primary)',
+                    textAlign: 'left', padding: '6px 12px', fontSize: '0.78rem',
+                    borderRadius: 'var(--radius-sm)', cursor: 'pointer', width: '100%',
+                    display: 'flex', alignItems: 'center', gap: 6
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--accent-light)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                >
+                  📄 PDF
+                </button>
+                <button
+                  onClick={() => { downloadChat('excel'); setShowExportMenu(false); }}
+                  style={{
+                    background: 'none', border: 'none', color: 'var(--text-primary)',
+                    textAlign: 'left', padding: '6px 12px', fontSize: '0.78rem',
+                    borderRadius: 'var(--radius-sm)', cursor: 'pointer', width: '100%',
+                    display: 'flex', alignItems: 'center', gap: 6
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--accent-light)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                >
+                  📊 Excel
+                </button>
+                <button
+                  onClick={() => { downloadChat('csv'); setShowExportMenu(false); }}
+                  style={{
+                    background: 'none', border: 'none', color: 'var(--text-primary)',
+                    textAlign: 'left', padding: '6px 12px', fontSize: '0.78rem',
+                    borderRadius: 'var(--radius-sm)', cursor: 'pointer', width: '100%',
+                    display: 'flex', alignItems: 'center', gap: 6
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--accent-light)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                >
+                  📝 CSV
+                </button>
+                <button
+                  onClick={() => { downloadChat('zip'); setShowExportMenu(false); }}
+                  style={{
+                    background: 'none', border: 'none', color: 'var(--text-primary)',
+                    textAlign: 'left', padding: '6px 12px', fontSize: '0.78rem',
+                    borderRadius: 'var(--radius-sm)', cursor: 'pointer', width: '100%',
+                    display: 'flex', alignItems: 'center', gap: 6
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--accent-light)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'none'}
+                >
+                  🤐 ZIP Archive
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <button
+          className="theme-toggle-desktop"
+          style={{ position: 'static' }}
+          onClick={() => saveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
+          title={settings.theme === 'dark' ? 'Light mode' : 'Dark mode'}
+        >
+          {settings.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+      </div>
 
       {/* Scrollable feed */}
       <div ref={feedRef} className="chat-feed">

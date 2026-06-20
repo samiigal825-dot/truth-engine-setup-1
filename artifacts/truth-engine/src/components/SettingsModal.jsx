@@ -34,14 +34,19 @@ export default function SettingsModal({ isOpen, onClose }) {
   const [bingKey, setBingKey] = useState(settings.bingKey || '');
 
   const [dailyLimit, setDailyLimit] = useState(settings.dailyLimit);
-  const [themeMode, setThemeMode] = useState(localStorage.getItem('te_theme') || 'dark');
+  const [themeMode, setThemeMode] = useState(settings.theme || 'light');
   const [citationStyle, setCitationStyle] = useState('bracket'); 
-  const [safeSearch, setSafeSearch] = useState(true);
-  const [anonymousMode, setAnonymousMode] = useState(false);
+  const [safeSearch, setSafeSearch] = useState(settings.safeSearch !== undefined ? settings.safeSearch : true);
+  const [anonymousMode, setAnonymousMode] = useState(settings.anonymousMode !== undefined ? settings.anonymousMode : false);
+  const [language, setLanguage] = useState(settings.language || 'en');
 
   const handleSave = (e) => {
     e.preventDefault();
     saveSettings({
+      theme: themeMode,
+      language,
+      safeSearch,
+      anonymousMode,
       llmProvider,
       geminiKey,
       geminiModel,
@@ -61,17 +66,11 @@ export default function SettingsModal({ isOpen, onClose }) {
       dailyLimit: parseInt(dailyLimit || '50')
     });
 
-    localStorage.setItem('te_theme', themeMode);
-    if (themeMode === 'dark') {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-    } else {
-      document.documentElement.classList.add('light');
-      document.documentElement.classList.remove('dark');
-    }
-
     setSuccessMsg(true);
-    setTimeout(() => setSuccessMsg(false), 2000);
+    setTimeout(() => {
+      setSuccessMsg(false);
+      onClose();
+    }, 1200);
   };
 
   const handleClearData = () => {
@@ -185,8 +184,8 @@ export default function SettingsModal({ isOpen, onClose }) {
                       </div>
                       <TabSelector 
                         options={[{ id: 'en', label: 'English' }, { id: 'hi', label: 'Hindi' }]} 
-                        value="en" 
-                        onChange={() => {}} 
+                        value={language} 
+                        onChange={(val) => setLanguage(val)} 
                       />
                     </div>
 

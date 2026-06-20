@@ -9,38 +9,39 @@ export default function Navbar({ activeTab, setActiveTab, onOpenAuth }) {
 
   // Initialize theme from HTML class list
   useEffect(() => {
-    const isDark = document.documentElement.classList.contains('dark');
-    setDarkMode(isDark);
+    const isLight = document.documentElement.classList.contains('light');
+    setDarkMode(!isLight);
   }, []);
 
   const toggleTheme = () => {
-    if (darkMode) {
-      document.documentElement.classList.remove('dark');
-      setDarkMode(false);
-      localStorage.setItem('te_theme', 'light');
-    } else {
-      document.documentElement.classList.add('dark');
+    const isCurrentlyLight = document.documentElement.classList.contains('light');
+    if (isCurrentlyLight) {
+      document.documentElement.classList.remove('light');
       setDarkMode(true);
       localStorage.setItem('te_theme', 'dark');
+    } else {
+      document.documentElement.classList.add('light');
+      setDarkMode(false);
+      localStorage.setItem('te_theme', 'light');
     }
   };
 
   // Sync saved theme preference
   useEffect(() => {
-    const savedTheme = localStorage.getItem('te_theme') || 'dark';
-    if (savedTheme === 'dark') {
-      document.documentElement.classList.add('dark');
-      setDarkMode(true);
-    } else {
-      document.documentElement.classList.remove('dark');
+    const savedTheme = localStorage.getItem('te_theme') || 'light';
+    if (savedTheme === 'light') {
+      document.documentElement.classList.add('light');
       setDarkMode(false);
+    } else {
+      document.documentElement.classList.remove('light');
+      setDarkMode(true);
     }
   }, []);
 
   return (
     <nav className="navbar">
       <a href="#" className="nav-logo" onClick={() => setActiveTab('search')}>
-        <div className="nav-logo-symbol">T</div>
+        <img src="/logo.png" className="nav-logo-img" alt="TruthEngine Logo" style={{ width: 22, height: 22, marginRight: 8, objectFit: 'contain', borderRadius: 4 }} />
         <span>TruthEngine</span>
       </a>
 
