@@ -231,25 +231,45 @@ async function fetchDDGHtml(query: string): Promise<Array<{ title: string; url: 
   return parseDDGHtml(await res.text());
 }
 
+function wikiRelevanceScore(query: string, title: string, extract: string): number {
+  const queryWords = query.toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+  const haystack = (title + " " + extract).toLowerCase();
+  let hits = 0;
+  for (const w of queryWords) if (haystack.includes(w)) hits++;
+  return queryWords.length > 0 ? hits / queryWords.length : 0;
+}
+
 async function fetchWikiSummary(query: string): Promise<{ title: string; extract: string; url: string } | null> {
   try {
     const searchRes = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=3&srprop=snippet`,
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&srprop=snippet`,
       { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(8000) }
     );
     const searchData = await searchRes.json();
-    const top = searchData?.query?.search?.[0];
-    if (!top) return null;
-    const summaryRes = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(top.title)}`,
-      { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(8000) }
-    );
-    const data = await summaryRes.json();
-    return {
-      title: data.title || top.title,
-      extract: data.extract || "",
-      url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(top.title)}`,
-    };
+    const candidates: any[] = searchData?.query?.search || [];
+    if (!candidates.length) return null;
+
+    // Try each candidate, pick the most relevant one
+    for (const candidate of candidates) {
+      const summaryRes = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(candidate.title)}`,
+        { headers: { "User-Agent": "TruthEngine/2.0" }, signal: AbortSignal.timeout(7000) }
+      );
+      const data = await summaryRes.json();
+      const title = data.title || candidate.title;
+      const extract = data.extract || "";
+      const score = wikiRelevanceScore(query, title, extract);
+      // Require at least 30% of key query words to appear in the article
+      if (score >= 0.3) {
+        return {
+          title,
+          extract,
+          url: data.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`,
+        };
+      }
+    }
+    // No relevant article found
+    return null;
   } catch { return null; }
 }
 
