@@ -562,6 +562,19 @@ html.light .history-link-container:hover, html.light .history-link-container.act
 .trace-active  { opacity: 1; }
 .trace-done    { opacity: 0.75; }
 
+/* Typewriter cursor */
+.cursor-blink {
+  display: inline-block;
+  color: var(--accent);
+  font-weight: 300;
+  animation: blink-cursor 0.75s step-end infinite;
+  margin-left: 1px;
+}
+@keyframes blink-cursor {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0; }
+}
+
 /* ─── Error Block ─────────────────────────────────────────────────────────── */
 .error-block {
   display: flex; align-items: flex-start; gap: 0.75rem;

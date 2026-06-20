@@ -8,6 +8,27 @@ import {
   RotateCcw, AlignLeft, List, BarChart2, ArrowRight
 } from 'lucide-react';
 
+// ─── Typewriter Hook ─────────────────────────────────────────────────────────
+const useTypewriter = (text, speed = 22) => {
+  const [displayed, setDisplayed] = useState('');
+  const prevText = useRef('');
+  useEffect(() => {
+    if (!text) { setDisplayed(''); return; }
+    if (text === prevText.current) return;
+    prevText.current = text;
+    const words = text.split(' ');
+    let i = 0;
+    setDisplayed('');
+    const id = setInterval(() => {
+      i++;
+      setDisplayed(words.slice(0, i).join(' '));
+      if (i >= words.length) clearInterval(id);
+    }, speed);
+    return () => clearInterval(id);
+  }, [text, speed]);
+  return displayed;
+};
+
 // ─── Markdown Parser ────────────────────────────────────────────────────────
 const formatMarkdown = (text) => {
   if (!text) return '';
@@ -90,10 +111,16 @@ const CopyBtn = ({ text, small }) => {
 const FeaturedAnswer = ({ result }) => {
   const [expanded, setExpanded] = useState(false);
   const { featuredAnswer, featuredSource, featuredUrl, questionType, confidenceScore, routedEngine } = result;
+  const typed = useTypewriter(featuredAnswer, 20);
+  const isTyping = typed.length < (featuredAnswer || '').length;
+
   if (!featuredAnswer) return null;
 
-  const isLong = featuredAnswer.length > 400;
-  const displayText = isLong && !expanded ? featuredAnswer.slice(0, 400) + '...' : featuredAnswer;
+  const showFull = expanded || !isTyping;
+  const displayText = showFull
+    ? (expanded ? featuredAnswer : featuredAnswer.length > 400 ? featuredAnswer.slice(0, 400) + '...' : featuredAnswer)
+    : typed;
+  const isLong = !isTyping && featuredAnswer.length > 400;
 
   const typeIcons = { definition: <AlignLeft size={14} />, howto: <List size={14} />, comparison: <BarChart2 size={14} />, news: <Zap size={14} />, math: <span style={{ fontSize: '1rem' }}>∑</span> };
   const typeLabels = { definition: 'Definition', howto: 'How-to', comparison: 'Comparison', news: 'Latest', math: 'Answer', historical: 'Historical', list: 'Overview', general: 'Summary', explanatory: 'Explanation' };
@@ -112,8 +139,11 @@ const FeaturedAnswer = ({ result }) => {
       </div>
 
       <div className="featured-answer-body">
-        <div dangerouslySetInnerHTML={{ __html: formatMarkdown(displayText) }} />
-        {isLong && (
+        {isTyping
+          ? <span style={{ whiteSpace: 'pre-wrap' }}>{typed}<span className="cursor-blink">▍</span></span>
+          : <div dangerouslySetInnerHTML={{ __html: formatMarkdown(displayText) }} />
+        }
+        {isLong && !isTyping && (
           <button className="expand-btn" onClick={() => setExpanded(e => !e)}>
             {expanded ? <><ChevronUp size={13} /> Show less</> : <><ChevronDown size={13} /> Show more</>}
           </button>
@@ -122,7 +152,7 @@ const FeaturedAnswer = ({ result }) => {
 
       <div className="featured-answer-footer">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          {featuredSource && (
+          {featuredSource && !isTyping && (
             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
               <Globe size={11} />
               {featuredUrl
@@ -130,11 +160,12 @@ const FeaturedAnswer = ({ result }) => {
                 : featuredSource}
             </span>
           )}
-          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <CheckCircle size={11} style={{ color: confidenceScore > 80 ? 'var(--success)' : 'var(--warning)' }} />
-            {confidenceScore}% confidence
-          </span>
-          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{routedEngine}</span>
+          {!isTyping && (
+            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <CheckCircle size={11} style={{ color: confidenceScore > 80 ? 'var(--success)' : 'var(--warning)' }} />
+              {confidenceScore}% confidence
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -279,8 +310,10 @@ const LoadingTrace = ({ trace, isDeep }) => {
 // ─── Result Block ─────────────────────────────────────────────────────────────
 const ResultBlock = ({ message }) => {
   const { toggleSaveResult, savedItems, executeSearch, executeDeepSearch } = useEngine();
-  const [showTimeline, setShowTimeline] = useState(false);
+  const [showSources, setShowSources] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(false);
+  const [showFollowups, setShowFollowups] = useState(false);
 
   if (message.loading) return <LoadingTrace trace={message.trace} isDeep={message.isDeep} />;
   if (message.error) return (
@@ -302,10 +335,12 @@ const ResultBlock = ({ message }) => {
   const isSaved = savedItems.some(s => s.id === result.id);
   const visibleSources = showAllSources ? result.sources : result.sources?.slice(0, 4);
   const hasTimeline = result.timeline?.length > 0;
+  const srcCount = result.sources?.length || 0;
+  const fqCount = result.followUpQuestions?.length || 0;
 
   return (
     <div className="result-block">
-      {/* Featured Answer */}
+      {/* Featured Answer — always visible */}
       <FeaturedAnswer result={result} />
 
       {/* How-to format if applicable */}
@@ -313,40 +348,6 @@ const ResultBlock = ({ message }) => {
         <div className="card result-section">
           <h5 className="section-title"><List size={14} /> Step-by-Step</h5>
           <HowToAnswer text={result.detailedAnswer} />
-        </div>
-      )}
-
-      {/* Sources */}
-      {result.sources?.length > 0 && (
-        <div className="result-section">
-          <h5 className="section-title"><Globe size={14} /> Sources <span className="count-badge">{result.sources.length}</span></h5>
-          <div className="sources-list">
-            {visibleSources.map((src, i) => <SourceCard key={src.url || i} source={src} index={src.index || i + 1} />)}
-          </div>
-          {result.sources.length > 4 && (
-            <button className="show-more-btn" onClick={() => setShowAllSources(s => !s)}>
-              {showAllSources ? <><ChevronUp size={13} /> Show fewer</> : <><ChevronDown size={13} /> Show {result.sources.length - 4} more sources</>}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Timeline */}
-      {hasTimeline && (
-        <div className="result-section">
-          <button className="section-toggle-btn" onClick={() => setShowTimeline(s => !s)}>
-            <Clock size={14} /> Timeline ({result.timeline.length} events)
-            {showTimeline ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
-          {showTimeline && <Timeline events={result.timeline} />}
-        </div>
-      )}
-
-      {/* Deep Search Info */}
-      {result.isDeepSearch && (
-        <div className="deep-search-badge">
-          <Zap size={13} style={{ color: 'var(--accent)' }} />
-          <span>Deep Research — {result.scraped || 0} URLs scraped · Multi-source synthesis</span>
         </div>
       )}
 
@@ -358,27 +359,61 @@ const ResultBlock = ({ message }) => {
         </button>
         <CopyBtn text={result.featuredAnswer || result.detailedAnswer || ''} />
         <button className="icon-btn icon-btn-deep" onClick={() => executeDeepSearch(result.query)} title="Deep search">
-          <Search size={14} />
-          Deep Search
+          <Search size={14} /> Deep Search
         </button>
-        <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+
+        {/* Collapsible toggles */}
+        {srcCount > 0 && (
+          <button className="icon-btn" onClick={() => setShowSources(s => !s)}>
+            <Globe size={14} />
+            {showSources ? 'Hide' : `Sources (${srcCount})`}
+            {showSources ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+        )}
+        {hasTimeline && (
+          <button className="icon-btn" onClick={() => setShowTimeline(s => !s)}>
+            <Clock size={14} />
+            {showTimeline ? 'Hide timeline' : `Timeline (${result.timeline.length})`}
+            {showTimeline ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+        )}
+        {fqCount > 0 && (
+          <button className="icon-btn" onClick={() => setShowFollowups(s => !s)}>
+            <ArrowRight size={14} />
+            {showFollowups ? 'Hide' : `Related (${fqCount})`}
+            {showFollowups ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+        )}
+
+        <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
           <CheckCircle size={11} style={{ color: result.confidenceScore > 80 ? 'var(--success)' : 'var(--warning)' }} />
           {' '}{result.confidenceScore}%
         </span>
       </div>
 
-      {/* Follow-up Questions */}
-      {result.followUpQuestions?.length > 0 && (
-        <div className="followup-section">
-          <div className="followup-label">
-            <ArrowRight size={13} />
-            Related Questions
+      {/* Sources — collapsed by default */}
+      {showSources && srcCount > 0 && (
+        <div className="result-section">
+          <div className="sources-list">
+            {visibleSources.map((src, i) => <SourceCard key={src.url || i} source={src} index={src.index || i + 1} />)}
           </div>
-          <div className="followup-pills">
-            {result.followUpQuestions.map((q, i) => (
-              <button key={i} className="followup-pill" onClick={() => executeSearch(q)}>{q}</button>
-            ))}
-          </div>
+          {srcCount > 4 && (
+            <button className="show-more-btn" onClick={() => setShowAllSources(s => !s)}>
+              {showAllSources ? <><ChevronUp size={13} /> Show fewer</> : <><ChevronDown size={13} /> Show {srcCount - 4} more</>}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Timeline — collapsed by default */}
+      {showTimeline && hasTimeline && <Timeline events={result.timeline} />}
+
+      {/* Follow-up Questions — collapsed by default */}
+      {showFollowups && fqCount > 0 && (
+        <div className="followup-pills" style={{ marginTop: 8 }}>
+          {result.followUpQuestions.map((q, i) => (
+            <button key={i} className="followup-pill" onClick={() => executeSearch(q)}>{q}</button>
+          ))}
         </div>
       )}
     </div>
