@@ -208,29 +208,73 @@ const Timeline = ({ events }) => {
 };
 
 // ─── Loading Trace ───────────────────────────────────────────────────────────
-const LoadingTrace = ({ trace, isDeep }) => (
-  <div className="loading-trace">
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-      <div className="pulse-dot" />
-      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-        {isDeep ? '🔬 Deep Research' : '🔎 Searching...'}
-      </span>
-    </div>
-    {(trace || []).map((step, i) => (
-      <div key={i} className={`trace-step trace-${step.status}`}>
-        <div className="trace-icon">
-          {step.status === 'done' ? <CheckCircle size={13} style={{ color: 'var(--success)' }} /> :
-           step.status === 'active' ? <div className="spinner-xs" /> :
-           <Clock size={13} style={{ color: 'var(--text-muted)' }} />}
+const LoadingTrace = ({ trace, isDeep }) => {
+  const logRef = useRef(null);
+  const steps = trace || [];
+  const doneSteps = steps.filter(s => s.status === 'done');
+  const activeStep = steps.find(s => s.status === 'active');
+  const totalSteps = steps.length;
+  const doneCount = doneSteps.length;
+  const pct = totalSteps > 0 ? Math.round((doneCount / totalSteps) * 100) : 0;
+
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [doneCount]);
+
+  return (
+    <div className="loading-trace-box">
+      {/* Header */}
+      <div className="trace-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <div className="pulse-dot" />
+          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            {isDeep ? '🔬 Deep Research' : '🔎 Searching...'}
+          </span>
         </div>
-        <div>
-          <div style={{ fontSize: '0.8rem', fontWeight: 600, color: step.status === 'pending' ? 'var(--text-muted)' : 'var(--text-primary)' }}>{step.label}</div>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{step.text}</div>
-        </div>
+        {isDeep && (
+          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+            {doneCount}/{totalSteps} rounds
+          </span>
+        )}
       </div>
-    ))}
-  </div>
-);
+
+      {/* Progress bar */}
+      {isDeep && (
+        <div className="trace-progress-bar">
+          <div className="trace-progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+
+      {/* Log area — scrollable, only done steps */}
+      <div className="trace-log" ref={logRef}>
+        {doneSteps.map((step, i) => (
+          <div key={i} className="trace-log-line">
+            <CheckCircle size={11} style={{ color: 'var(--success)', flexShrink: 0 }} />
+            <span>{step.label}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Active step — prominently shown */}
+      {activeStep && (
+        <div className="trace-active-step">
+          <div className="spinner-xs" />
+          <div>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>{activeStep.label}</div>
+            <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)', marginTop: 2 }}>{activeStep.text}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Footer hint */}
+      {isDeep && !activeStep && doneCount === totalSteps && (
+        <div style={{ fontSize: '0.72rem', color: 'var(--success)', display: 'flex', alignItems: 'center', gap: 5, marginTop: 8 }}>
+          <CheckCircle size={11} /> All rounds complete — synthesizing answer...
+        </div>
+      )}
+    </div>
+  );
+};
 
 // ─── Result Block ─────────────────────────────────────────────────────────────
 const ResultBlock = ({ message }) => {

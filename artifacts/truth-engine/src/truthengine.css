@@ -475,15 +475,71 @@ html.light .history-link-container:hover, html.light .history-link-container.act
 .followup-pill:hover { background: var(--accent-light); color: var(--accent); border-color: var(--accent); }
 
 /* ─── Loading Trace ──────────────────────────────────────────────────────── */
-.loading-trace {
-  padding: 1.2rem; background: var(--bg-card);
-  border: 1px solid var(--border-color); border-radius: var(--radius-lg);
-  min-width: 280px; max-width: 440px;
+/* ─── Loading Trace Box (compact terminal style) ────────────────────────── */
+.loading-trace-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 0.9rem 1rem;
+  max-width: 420px;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.trace-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 0.55rem;
+}
+
+.trace-progress-bar {
+  height: 3px; background: var(--border-color);
+  border-radius: 99px; margin-bottom: 0.65rem; overflow: hidden;
+}
+.trace-progress-fill {
+  height: 100%; background: var(--accent);
+  border-radius: 99px;
+  transition: width 0.6s ease;
+}
+
+/* Scrollable log of completed steps */
+.trace-log {
+  max-height: 96px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 0.5rem;
+  scrollbar-width: none;
+}
+.trace-log::-webkit-scrollbar { display: none; }
+.trace-log-line {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 0.7rem; color: var(--text-muted);
+  font-family: var(--font-mono);
+  padding: 1px 0;
+  animation: fadeInUp 0.25s ease;
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Currently active step */
+.trace-active-step {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 0.55rem 0.65rem;
+  background: var(--accent-light);
+  border: 1px solid rgba(139,92,246,0.2);
+  border-radius: var(--radius-md);
+  margin-top: 0.1rem;
 }
 
 .pulse-dot {
   width: 8px; height: 8px; background: var(--accent);
   border-radius: 50%; animation: pulse-glow 1.2s ease-in-out infinite;
+  flex-shrink: 0; margin-top: 1px;
 }
 
 @keyframes pulse-glow {
@@ -491,15 +547,8 @@ html.light .history-link-container:hover, html.light .history-link-container.act
   50% { transform: scale(1.2); opacity: 0.8; box-shadow: 0 0 0 6px transparent; }
 }
 
-.trace-step {
-  display: flex; align-items: flex-start; gap: 0.65rem;
-  padding: 0.4rem 0;
-}
-
-.trace-icon { width: 20px; flex-shrink: 0; padding-top: 1px; }
-
 .spinner-xs {
-  width: 13px; height: 13px;
+  width: 13px; height: 13px; flex-shrink: 0; margin-top: 2px;
   border: 2px solid var(--border-color);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -508,9 +557,10 @@ html.light .history-link-container:hover, html.light .history-link-container.act
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Legacy classes — kept for quick search trace fallback */
 .trace-pending { opacity: 0.45; }
-.trace-active { opacity: 1; }
-.trace-done { opacity: 0.75; }
+.trace-active  { opacity: 1; }
+.trace-done    { opacity: 0.75; }
 
 /* ─── Error Block ─────────────────────────────────────────────────────────── */
 .error-block {
