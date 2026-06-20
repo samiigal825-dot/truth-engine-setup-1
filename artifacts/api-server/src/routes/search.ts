@@ -231,6 +231,74 @@ async function fetchDDGHtml(query: string): Promise<Array<{ title: string; url: 
   return parseDDGHtml(await res.text());
 }
 
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ");
+}
+
+function newsRelevanceScore(query: string, title: string): number {
+  // Weight longer/rarer words more; ignore very common short words
+  const stopWords = new Set(["with","this","that","from","have","will","your","been","they","were","also","into","when","than","what","more","some","then","there","their","these","which","about","would","could","should","after","before","being","other"]);
+  const queryWords = query.toLowerCase().split(/\s+/).filter((w) => w.length > 3 && !stopWords.has(w));
+  const t = title.toLowerCase();
+  let hits = 0;
+  for (const w of queryWords) if (t.includes(w)) hits++;
+  return queryWords.length > 0 ? hits / queryWords.length : 0;
+}
+
+function simplifyQueryForNews(query: string): string {
+  // Keep uppercase abbreviations (US, UK, AI, EU, UN, etc.) and significant words
+  const stopWords = new Set(["with","this","that","from","have","will","your","been","they","were","also","into","when","than","what","more","some","then","there","their","these","which","about","would","could","should","after","before","being","other","and","the","for","are","was","its","but","not","can","had","him","his","how","did","get","has","let","may","out","per","put","see","set","she","use","who","why","yet","ago"]);
+  const words = query.split(/\s+/).filter((w) => {
+    // Always keep uppercase abbreviations (US, UK, AI, EU, etc.)
+    if (/^[A-Z]{2,4}$/.test(w)) return true;
+    // Keep words > 3 chars that aren't stopwords
+    return w.length > 3 && !stopWords.has(w.toLowerCase());
+  });
+  return words.slice(0, 6).join(" ");
+}
+
+async function fetchGoogleNewsRSS(query: string): Promise<Array<{ title: string; url: string; snippet: string; publisher: string }>> {
+  // Use simplified query for better news relevance
+  const newsQuery = simplifyQueryForNews(query) || query;
+  try {
+    const url = `https://news.google.com/rss/search?q=${encodeURIComponent(newsQuery)}&hl=en-US&gl=US&ceid=US:en`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" },
+      signal: AbortSignal.timeout(10000),
+    });
+    const rss = await res.text();
+    const items = [...rss.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 15);
+    const results: Array<{ title: string; url: string; snippet: string; publisher: string; relevance: number }> = [];
+    for (const [, item] of items) {
+      const rawTitle = item.match(/<title>([\s\S]*?)<\/title>/)?.[1] || "";
+      const sourceUrl = item.match(/<source url="([^"]+)">/)?.[1] || "";
+      const publisher = item.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1] || "";
+      const title = decodeHtmlEntities(rawTitle.replace(/\s*-\s*[^-]+$/, "").trim());
+      if (title && sourceUrl) {
+        const relevance = newsRelevanceScore(query, rawTitle);
+        results.push({ title, url: sourceUrl, snippet: decodeHtmlEntities(rawTitle), publisher: decodeHtmlEntities(publisher), relevance });
+      }
+    }
+    // Sort by relevance and filter out irrelevant results (< 30% match)
+    return results
+      .filter((r) => r.relevance >= 0.3)
+      .sort((a, b) => b.relevance - a.relevance)
+      .slice(0, 8);
+  } catch { return []; }
+}
+
+function buildNewsAnswer(query: string, newsResults: Array<{ title: string; url: string; publisher: string }>): string {
+  if (!newsResults.length) return "";
+  const headlines = newsResults.slice(0, 6).map((r) => `• **${r.title}** *(${r.publisher})*`).join("\n");
+  return `## Latest News\n${headlines}`;
+}
+
 function wikiRelevanceScore(query: string, title: string, extract: string): number {
   const queryWords = query.toLowerCase().split(/\s+/).filter((w) => w.length > 3);
   const haystack = (title + " " + extract).toLowerCase();
@@ -308,50 +376,74 @@ router.get("/quick", async (req: Request, res: Response): Promise<void> => {
   const questionType = detectQuestionType(q);
 
   try {
-    // Phase 1 — parallel: DDG Instant + Wikipedia + DDG HTML
-    const [ddgResult, wikiResult, webResult] = await Promise.allSettled([
+    // Phase 1 — parallel: DDG Instant + Wikipedia + DDG HTML + Google News RSS
+    const [ddgResult, wikiResult, webResult, newsResult] = await Promise.allSettled([
       fetchDDGInstant(q),
       fetchWikiSummary(q),
       fetchDDGHtml(q),
+      fetchGoogleNewsRSS(q),
     ]);
 
     const ddgData = ddgResult.status === "fulfilled" ? ddgResult.value : null;
     const wikiData = wikiResult.status === "fulfilled" ? wikiResult.value : null;
     const webResults: Array<{ title: string; url: string; snippet: string }> =
       webResult.status === "fulfilled" ? webResult.value : [];
+    const newsResults = newsResult.status === "fulfilled" ? newsResult.value : [];
 
     const wikiText = wikiData?.extract || "";
     const ddgAbstract = ddgData?.AbstractText || ddgData?.Answer || "";
-    const snippets = webResults.map((r) => r.snippet).filter(Boolean);
+    // Only use real prose snippets from DDG web (not news headlines)
+    const webSnippets = webResults.map((r) => r.snippet).filter(Boolean);
 
-    const featuredAnswer = buildQuickAnswer(q, questionType, snippets, wikiText, ddgAbstract);
+    const proseAnswer = buildQuickAnswer(q, questionType, webSnippets, wikiText, ddgAbstract);
+    // Fallback: if no prose, show relevant news headlines nicely
+    const featuredAnswer = proseAnswer.length > 80 ? proseAnswer : buildNewsAnswer(q, newsResults);
 
     const seenUrls = new Set<string>();
     const sources: any[] = [];
+
     if (wikiData) {
       seenUrls.add(wikiData.url);
       sources.push({ index: 1, title: `${wikiData.title} — Wikipedia`, url: wikiData.url, snippet: wikiText.slice(0, 280), score: 9, type: "Reference" });
     }
-    for (const r of webResults.slice(0, 8)) {
+    for (const r of webResults.slice(0, 5)) {
       if (!seenUrls.has(r.url)) {
         seenUrls.add(r.url);
         const cred = scoreDomain(r.url);
         sources.push({ index: sources.length + 1, title: r.title, url: r.url, snippet: r.snippet, score: cred.score, type: cred.type });
       }
     }
+    for (const r of newsResults.slice(0, 6)) {
+      if (!seenUrls.has(r.url)) {
+        seenUrls.add(r.url);
+        const cred = scoreDomain(r.url);
+        sources.push({ index: sources.length + 1, title: `${r.title} — ${r.publisher}`, url: r.url, snippet: r.snippet, score: cred.score, type: "News" });
+      }
+    }
 
-    const avgScore = sources.reduce((s, r) => s + r.score, 0) / (sources.length || 1);
+    const hasData = sources.length > 0 || ddgAbstract || wikiText;
+    const avgScore = sources.length > 0
+      ? sources.reduce((s, r) => s + r.score, 0) / sources.length
+      : 0;
+
+    const enginesUsed = [
+      "DDG",
+      wikiData ? "Wikipedia" : null,
+      newsResults.length ? "Google News" : null,
+    ].filter(Boolean).join(" + ");
+
     res.json({
       id: "res_" + Date.now(), query: q, questionType,
-      featuredAnswer, featuredSource: wikiData ? "Wikipedia" : "Web Search",
-      featuredUrl: wikiData?.url || webResults[0]?.url || "",
+      featuredAnswer: featuredAnswer || buildNewsAnswer(q, newsResults) || "No detailed information found for this query. Try rephrasing or use Deep Research for a more thorough search.",
+      featuredSource: wikiData ? "Wikipedia" : newsResults[0]?.publisher || "Web Search",
+      featuredUrl: wikiData?.url || newsResults[0]?.url || webResults[0]?.url || "",
       detailedAnswer: featuredAnswer,
-      sources: sources.slice(0, 9),
+      sources: sources.slice(0, 10),
       timeline: extractTimeline(featuredAnswer + " " + wikiText),
       tables: [],
       followUpQuestions: generateFollowUps(q, questionType, (ddgData?.RelatedTopics || []).slice(0, 3).map((t: any) => t.Text?.split(" - ")[0] || "").filter(Boolean)),
-      confidenceScore: Math.min(92, Math.round(avgScore * 9.2)),
-      routedEngine: "Web Search (DDG + Wikipedia)",
+      confidenceScore: hasData ? Math.max(45, Math.min(92, Math.round(avgScore * 9.2))) : 20,
+      routedEngine: `Web Search (${enginesUsed})`,
       contradictions: "",
     });
   } catch (err: any) {
@@ -392,16 +484,27 @@ router.get("/deep", async (req: Request, res: Response): Promise<void> => {
   };
 
   try {
-    // ── Round 1: Core query — DDG Instant + Wikipedia Summary + DDG HTML (~8s) ──
+    // ── Round 1: Core query — DDG Instant + Wikipedia Summary + DDG HTML + Google News (~8s) ──
     req.log.info({ q }, "Deep research Round 1: core query");
-    const [r1ddg, r1wiki, r1html] = await Promise.allSettled([
+    const [r1ddg, r1wiki, r1html, r1news] = await Promise.allSettled([
       fetchDDGInstant(q),
       fetchWikiSummary(q),
       fetchDDGHtml(q),
+      fetchGoogleNewsRSS(q),
     ]);
     ddgData = r1ddg.status === "fulfilled" ? r1ddg.value : null;
     primaryWiki = r1wiki.status === "fulfilled" ? r1wiki.value : null;
     if (r1html.status === "fulfilled") addWebResults(r1html.value);
+    if (r1news.status === "fulfilled") {
+      for (const n of r1news.value) {
+        if (!seenUrls.has(n.url)) {
+          seenUrls.add(n.url);
+          const cred = scoreDomain(n.url);
+          allWebResults.push({ title: `${n.title} — ${n.publisher}`, url: n.url, snippet: n.snippet, score: cred.score, type: "News" });
+          allSnippets.push(n.snippet);
+        }
+      }
+    }
     if (primaryWiki?.extract) wikiExtracts.push(primaryWiki.extract);
     if (ddgData?.RelatedTopics) {
       for (const t of ddgData.RelatedTopics.slice(0, 5)) {
